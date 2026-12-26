@@ -1,0 +1,139 @@
+import * as THREE from 'three';
+import { EXPR, BODY } from './schema.js';
+
+export async function loadBin(url, onBytes) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Could not load ' + url);
+  let buf;
+  if (res.body && onBytes) {
+    const rd = res.body.getReader(), parts = []; let n = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; onBytes(value.length); }
+    const a = new Uint8Array(n); let o = 0; for (const p of parts) { a.set(p, o); o += p.length; } buf = a.buffer;
+  } else buf = await res.arrayBuffer();
+  const hl = new DataView(buf).getUint32(4, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl))), T = { int16: Int16Array, uint16: Uint16Array, uint32: Uint32Array, uint8: Uint8Array, int8: Int8Array };
+  const get = n => { const b = h.buf[n]; const a = new T[b.t](buf, 8 + hl + b.o, b.n); if (!b.s) return a; const f = new Float32Array(b.n); for (let i = 0; i < b.n; i++) f[i] = a[i] * b.s; return f; };
+  return { h, get };
+}
+const tri = q => { const t = []; for (let i = 0; i < q.length; i += 4) { const [a, b, c, d] = [q[i], q[i + 1], q[i + 2], q[i + 3]]; t.push(a, b, c); if (d !== c && d !== a) t.push(a, c, d); } return new Uint32Array(t); };
+
+// Region colors shared by the main material and the membrane depth map.
+const COLOR_V = `attribute vec3 aReg; varying vec3 vReg;`;
+const COLOR_F = `varying vec3 vReg; uniform vec3 uSkin,uLip,uSuit; uniform float uLipK,uSuitOn;
+vec3 regionColor(){ vec3 c=mix(uSkin,uLip,smoothstep(.3,.8,vReg.x)*uLipK); float w=fwidth(vReg.y)+.01; c=mix(c,uSuit,smoothstep(-w,w,vReg.y)*uSuitOn);
+ float g=floor(vReg.z+.5); if(g>1.5&&g<2.5)c=vec3(.9,.86,.78); if(g>2.5)c=uLip*.8; return c; }`;
+export const depthOut = m => { // writes albedo + world z height
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = s => { prev?.(s);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vWz;').replace('#include <project_vertex>', '#include <project_vertex>\n{vec4 wp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\nwp=instanceMatrix*wp;\n#endif\nvWz=(modelMatrix*wp).z;}');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vWz;').replace('#include <opaque_fragment>', 'gl_FragColor=vec4(diffuseColor.rgb,vWz+50.);').replace('#include <tonemapping_fragment>', '').replace('#include <colorspace_fragment>', '').replace('#include <premultiplied_alpha_fragment>', '').replace('#include <dithering_fragment>', '');
+  };
+  m.blending = THREE.NoBlending; m.toneMapped = false; m.fog = false; m.side = THREE.DoubleSide; return m;
+};
+const hull = (color) => { const u = { uW: { value: .03 } }; const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide }); m.userData.u = u;
+  m.onBeforeCompile = s => { s.uniforms.uW = u.uW; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uW;').replace('#include <begin_vertex>', 'vec3 transformed=position+normal*uW;'); }; return m; };
+
+const q0 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), e0 = new THREE.Euler(), v0 = new THREE.Vector3(), D = Math.PI / 180;
+
+export class Mannequin {
+  constructor(bin) {
+    const { h, get } = bin; this.h = h; this.group = new THREE.Group();
+    this.base = get('pos'); this.pos = new Float32Array(this.base); const n = h.nv;
+    const g = this.geo = new THREE.BufferGeometry();
+    this.idx = { hi: tri(get('hi')), lo: tri(get('lo')) };
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.nor = new Float32Array(n * 3); g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(get('si'), 4)); g.setAttribute('skinWeight', new THREE.Uint8BufferAttribute(get('sw'), 4, true));
+    const reg = get('reg'), lip = get('lip'), suit = get('suit'), a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = lip[i] / 255; a[i * 3 + 1] = suit[i] / 127; a[i * 3 + 2] = reg[i]; }
+    g.setAttribute('aReg', new THREE.BufferAttribute(a, 3)); g.setIndex(new THREE.BufferAttribute(this.idx.hi, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 9, 0), 40);
+    // bones: local rotation uses world axes of the rest pose
+    this.bones = h.bones.map(b => { const o = new THREE.Bone(); o.name = b.n; return o; }); this.heads = h.bones.map(b => new THREE.Vector3(...b.h));
+    h.bones.forEach((b, i) => { if (b.p >= 0) this.bones[b.p].add(this.bones[i]); }); this.byName = Object.fromEntries(this.bones.map((b, i) => [b.name, b]));
+    this.skel = new THREE.Skeleton(this.bones, this.heads.map(p => new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z)));
+    const U = this.U = { uSkin: { value: new THREE.Color() }, uLip: { value: new THREE.Color() }, uSuit: { value: new THREE.Color() }, uLipK: { value: 1 }, uSuitOn: { value: 0 } };
+    const paint = m => { m.onBeforeCompile = s => { Object.assign(s.uniforms, U); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + COLOR_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvReg=aReg;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + COLOR_F).replace('#include <color_fragment>', 'diffuseColor.rgb=regionColor();').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance*=diffuseColor.rgb;'); }; return m; };
+    this.mat = paint(new THREE.MeshPhysicalMaterial({ emissive: 0xffffff, emissiveIntensity: 0 })); this.mat.customProgramCacheKey = () => 'mh';
+    this.mesh = new THREE.SkinnedMesh(g, this.mat); this.mesh.add(this.byName.root ?? this.bones[0]); this.mesh.bind(this.skel, new THREE.Matrix4());
+    this.mesh.frustumCulled = false; this.mesh.castShadow = this.mesh.receiveShadow = true;
+    const dm = depthOut(paint(new THREE.MeshBasicMaterial())); dm.customProgramCacheKey = () => 'mhd'; this.mesh.userData.depth = dm;
+    this.hull = new THREE.SkinnedMesh(g, hull('#000')); this.hull.bind(this.skel, new THREE.Matrix4()); this.hull.frustumCulled = false; this.hull.userData.noDepth = true;
+    this.group.add(this.mesh, this.hull);
+    // sparse morphs on the CPU
+    this.morphs = {}; for (const m in h.morphs) { this.morphs[m] = { i: get('mi_' + m), d: get('md_' + m), b: h.morphs[m].b, d2: h.morphs[m].d, e: h.morphs[m].e, w: 0 }; }
+    // face triangles, for partial normal updates
+    const face = new Uint8Array(n); for (const m of EXPR) for (const i of this.morphs[m].i) face[i] = 1;
+    const ft = []; const hi = this.idx.hi; for (let t = 0; t < hi.length; t += 3) if (face[hi[t]] || face[hi[t + 1]] || face[hi[t + 2]]) ft.push(hi[t], hi[t + 1], hi[t + 2]); this.faceTri = new Uint32Array(ft); this.faceV = face;
+    // eyes
+    this.eyeU = { uIris: { value: new THREE.Color() }, uWhite: { value: new THREE.Color() }, uPupil: { value: .4 } };
+    const eg = new THREE.SphereGeometry(1, 32, 24); this.eyes = {};
+    const eyePaint = m => { m.onBeforeCompile = s => { Object.assign(s.uniforms, this.eyeU); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; uniform vec3 uIris,uWhite; uniform float uPupil;').replace('#include <color_fragment>', `float rr=acos(clamp(normalize(vO).z,-1.,1.))/.52; float ang=atan(vO.y,vO.x); vec3 ir=uIris*(.65+.35*sin(ang*34.)*sin(ang*13.+rr*9.))*mix(1.25,.35,smoothstep(.72,1.,rr)); ir=mix(vec3(.004),ir,smoothstep(uPupil-.06,uPupil+.06,rr)); diffuseColor.rgb=mix(ir,uWhite,smoothstep(.94,1.05,rr));`); }; return m; };
+    for (const s of ['L', 'R']) { const e = new THREE.Mesh(eg, eyePaint(new THREE.MeshPhysicalMaterial({ roughness: .12, clearcoat: 1 }))); e.material.customProgramCacheKey = () => 'eye'; const d = depthOut(eyePaint(new THREE.MeshBasicMaterial())); d.customProgramCacheKey = () => 'eyed'; e.userData.depth = d; this.byName['eye.' + s].add(e); this.eyes[s] = e; }
+    // horns
+    this.hornMat = new THREE.MeshPhysicalMaterial({ roughness: .35, clearcoat: .5 }); this.horns = [];
+    for (const s of [1, -1]) { const pts = []; for (let i = 0; i <= 18; i++) { const t = i / 18; pts.push(new THREE.Vector3(s * (.42 + .75 * Math.sin(t * 1.9)), 1.05 + 1.75 * t, .45 - 1.1 * t * t + .5 * t)); } const cv = new THREE.CatmullRomCurve3(pts), tg = new THREE.TubeGeometry(cv, 40, .24, 14); const p = tg.attributes.position; for (let i = 0; i <= 40; i++) { const t = i / 40, ct = cv.getPointAt(t), k = Math.max(.02, (1 - t) ** .8) * (1 + .07 * Math.sin(t * 60)); for (let j = 0; j <= 14; j++) { const id = i * 15 + j; v0.fromBufferAttribute(p, id).sub(ct).multiplyScalar(k).add(ct); p.setXYZ(id, v0.x, v0.y, v0.z); } } tg.computeVertexNormals(); const m = new THREE.Mesh(tg, this.hornMat); m.castShadow = true; m.userData.depth = depthOut(new THREE.MeshBasicMaterial()); this.byName.head.add(m); this.horns.push(m); }
+    this.normals(true); this.placeBones(); this.lod = 'hi'; this.pose = {}; this.rootP = new THREE.Vector3();
+  }
+  normals(all) {
+    const p = this.pos, N = this.nor, T = all ? this.idx.hi : this.faceTri;
+    if (all) N.fill(0); else for (let i = 0; i < this.faceV.length; i++) if (this.faceV[i]) N[i * 3] = N[i * 3 + 1] = N[i * 3 + 2] = 0;
+    for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, x1 = p[b] - p[a], y1 = p[b + 1] - p[a + 1], z1 = p[b + 2] - p[a + 2], x2 = p[c] - p[a], y2 = p[c + 1] - p[a + 1], z2 = p[c + 2] - p[a + 2], x = y1 * z2 - z1 * y2, y = z1 * x2 - x1 * z2, z = x1 * y2 - y1 * x2; for (const q of [a, b, c]) if (all || this.faceV[q / 3]) { N[q] += x; N[q + 1] += y; N[q + 2] += z; } }
+    this.geo.attributes.normal.needsUpdate = true; 
+    for (let i = 0; i < N.length; i += 3) { if (!all && !this.faceV[i / 3]) continue; const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+  }
+  placeBones() {
+    const H = this.heads.map(p => p.clone()), E = { L: [new THREE.Vector3(...this.h.eyes.L[0]), this.h.eyes.L[1]], R: [new THREE.Vector3(...this.h.eyes.R[0]), this.h.eyes.R[1]] };
+    for (const n in this.morphs) { const m = this.morphs[n]; if (Math.abs(m.w) < 1e-4) continue; m.b.forEach((b, j) => H[b].add(v0.set(...m.d2[j]).multiplyScalar(m.w))); for (const s of ['L', 'R']) { E[s][0].add(v0.set(...m.e[s][0]).multiplyScalar(m.w)); E[s][1] += m.e[s][1] * m.w; } }
+    this.H = H; this.h.bones.forEach((b, i) => { this.bones[i].position.copy(H[i]); if (b.p >= 0) this.bones[i].position.sub(H[b.p]); this.skel.boneInverses[i].makeTranslation(-H[i].x, -H[i].y, -H[i].z); });
+    for (const s of ['L', 'R']) { const i = this.bones.indexOf(this.byName['eye.' + s]); this.eyes[s].position.copy(E[s][0]).sub(H[i]); this.eyes[s].scale.setScalar(Math.max(.02, E[s][1] * .985)); }
+  }
+  setMorphs(get) {
+    let ch = false, body = false;
+    for (const n in this.morphs) { const m = this.morphs[n], w = get(n), dw = w - m.w; if (Math.abs(dw) < .002) continue; ch = true; if (BODY.includes(n)) body = true; const { i, d } = m, p = this.pos; for (let j = 0; j < i.length; j++) { const q = i[j] * 3; p[q] += d[j * 3] * dw; p[q + 1] += d[j * 3 + 1] * dw; p[q + 2] += d[j * 3 + 2] * dw; } m.w = w; }
+    if (!ch) return; this.geo.attributes.position.needsUpdate = true; this.normals(body); this.placeBones();
+  }
+  setLod(l) { if (l !== this.lod) { this.lod = l; this.geo.setIndex(new THREE.BufferAttribute(this.idx[l], 1)); } }
+  look(E) {
+    const U = this.U; U.uSkin.value.set(E['man.skin']); U.uLip.value.set(E['man.lips']); U.uSuit.value.set(E['man.suitColor']); U.uLipK.value = E['man.lipStrength']; U.uSuitOn.value = E['man.suit'] ? 1 : 0;
+    const m = this.mat; m.roughness = E['man.roughness']; m.metalness = E['man.metal']; m.clearcoat = E['man.coat']; m.clearcoatRoughness = .2; m.emissiveIntensity = E['man.glow']; m.wireframe = E['man.wireframe'];
+    this.eyeU.uIris.value.set(E['man.iris']); this.eyeU.uWhite.value.set(E['man.eyeball']); this.eyeU.uPupil.value = E['man.pupil'];
+    this.hull.visible = E['man.outline']; this.hull.material.color.set(E['man.outlineColor']); this.hull.material.userData.u.uW.value = E['man.outlineWidth'] * .13;
+    const t = E['man.horns']; for (const h of this.horns) { h.visible = t > .01; h.scale.setScalar(Math.max(.01, t)); h.position.set(0, .55 * (1 - t), 0); h.material.color.set(E['man.hornColor']); h.userData.depth.color.set(E['man.hornColor']); }
+  }
+  // pose: {q:{bone:[x,y,z,w]}, p:[x,y,z]}
+  blend(A, B, t) {
+    for (const b of this.bones) { const a = A.q[b.name], c = B.q[b.name]; qa.set(...(a ?? [0, 0, 0, 1])); if (t > 0) { qb.set(...(c ?? [0, 0, 0, 1])); qa.slerp(qb, t); if (t > 1) qa.normalize(); } b.quaternion.copy(qa); }
+    this.rootP.set(...A.p).lerp(v0.set(...B.p), t);
+  }
+  scaleTo(A, k) { if (k === 1) return; for (const b of this.bones) { qa.set(...(A.q[b.name] ?? [0, 0, 0, 1])); b.quaternion.copy(qa.slerp(b.quaternion, k)); } }
+  add(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.multiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
+  pre(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.premultiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
+  curl(side, amt, spread) {
+    for (let i = 1; i <= 5; i++) { v0.set(...this.h.flex[i + side]); if (amt) for (let j = 1; j <= 3; j++) this.byName[`finger${i}-${j}${side}`].quaternion.multiply(qa.setFromAxisAngle(v0, amt * (i === 1 ? .6 : 1.45) * [0, .75, 1, .7][j])); }
+    if (spread) { const q = side === '.L' ? 1 : -1; for (const [i, t] of [[2, 6], [4, -6], [5, -13]]) this.pre(`finger${i}-1${side}`, 0, 0, -q * t * spread); }
+  }
+  snapshot() { const q = {}; for (const b of this.bones) if (Math.abs(b.quaternion.w) < .99999) q[b.name] = b.quaternion.toArray().map(n => +n.toFixed(4)); return { q, p: this.rootP.toArray().map(n => +n.toFixed(3)) }; }
+}
+
+export class Chairs {
+  constructor(bin) {
+    const g = this.geo = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(bin.get('pos'), 3)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(bin.get('hi')), 1)); g.computeVertexNormals();
+    this.max = 60; this.group = new THREE.Group();
+    this.mat = new THREE.MeshPhysicalMaterial({ emissiveIntensity: 0, clearcoat: .25, clearcoatRoughness: .3 });
+    this.mesh = new THREE.InstancedMesh(g, this.mat, this.max); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.dm = depthOut(new THREE.MeshBasicMaterial()); this.mesh.userData.depth = this.dm;
+    this.hull = new THREE.InstancedMesh(g, hull('#000'), this.max); this.hull.instanceMatrix = this.mesh.instanceMatrix; this.hull.frustumCulled = false; this.hull.userData.noDepth = true; this.group.add(this.mesh, this.hull);
+  }
+  update(E, t, beatPhase, beat) {
+    const n = E['chair.layout'] === 'single' ? 1 : Math.round(E['chair.count']), s = E['chair.spacing'], M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1).multiplyScalar(E['chair.scale']), rnd = i => { const v = Math.sin(i * 127.1 + 3.7) * 43758.5453; return v - Math.floor(v); }, k = E['chair.scale'];
+    const cols = Math.ceil(Math.sqrt(n));
+    for (let i = 0; i < n; i++) {
+      let rx = 0, ry = 0, rz = 0; p.set(0, 0, 0); const u = n > 1 ? i / n : 0;
+      switch (E['chair.layout']) { case 'tower': p.y = i * 8.7 * s * k; break; case 'row': p.x = (i - (n - 1) / 2) * 7.2 * s * k; break; case 'grid': p.x = (i % cols - (cols - 1) / 2) * 7.2 * s * k; p.z = -Math.floor(i / cols) * 7.2 * s * k; break; case 'circle': { const R = Math.max(6, n * 1.25) * s * k; p.set(Math.sin(u * 6.283) * R, 0, Math.cos(u * 6.283) * R); ry = u * 360 + 180; break; } case 'spiral': { const a = i * .75, R = 8 * s * k; p.set(Math.sin(a) * R, i * 1.7 * s * k, Math.cos(a) * R); ry = a * 57.3 + 180; break; } case 'scatter': p.set((rnd(i) - .5) * 26 * s, rnd(i + 99) * 20 * s, (rnd(i + 55) - .7) * 20 * s); rx = rnd(i + 7) * 360 + t * 12 * (rnd(i + 2) - .5); ry = rnd(i + 8) * 360 + t * 16 * (rnd(i + 3) - .5); rz = rnd(i + 9) * 360; }
+      const hop = E['chair.hop'] * Math.max(0, Math.sin(Math.PI * beatPhase)) * ((i + beat) % 2 ? 1 : .45) * 1.2; p.y += hop; const w = E['chair.wobble'] * Math.sin(t * 3 + i * 1.3) * 14;
+      q.setFromEuler(new THREE.Euler((E['chair.pitch'] + rx) * D, (E['chair.yaw'] + ry + E['chair.spin'] * t * 60) * D, (E['chair.roll'] + rz + w) * D, 'YXZ')); p.x += E['chair.x']; p.y += E['chair.y']; p.z += E['chair.z'];
+      this.mesh.setMatrixAt(i, M.compose(p, q, S));
+    }
+    this.mesh.count = this.hull.count = n; this.mesh.instanceMatrix.needsUpdate = true;
+    const m = this.mat; m.color.set(E['chair.color']); m.emissive.set(E['chair.color']); m.emissiveIntensity = E['chair.glow']; m.roughness = E['chair.roughness']; m.metalness = E['chair.metal']; this.dm.color.set(E['chair.color']); this.hull.visible = E['chair.outline']; this.hull.material.color.set(E['chair.outlineColor']); this.hull.material.userData.u.uW.value = E['chair.outlineWidth'] * .13;
+    this.mesh.userData.noDepth = !E['chair.press'];
+  }
+}

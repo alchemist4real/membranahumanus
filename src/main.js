@@ -1,0 +1,123 @@
+import * as THREE from 'three';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { PARAMS, PRESETS, CHAR, second, defaults, LOOP_NAMES } from './schema.js';
+import { loadBin, Mannequin, Chairs } from './model.js';
+import { Stage } from './stage.js';
+import { Audio, ZERO, demoSong } from './audio.js';
+import { LyricView, parseLyrics, useFont, addFont, searchLyrics } from './lyrics.js';
+import { Motion } from './motion.js';
+import { resolve, capture } from './director.js';
+import { Recorder, offline, download, stamp } from './export.js';
+import { buildUI } from './ui.js';
+
+const $ = id => document.getElementById(id), KEY = 'membranahumanus.v1', clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const S = defaults(); try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) Object.assign(S, j); } catch { /* storage blocked or broken: start fresh */ }
+let saveT; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* storage full or blocked */ } }, 400); };
+let toastT; const toast = (m, ms = 3600) => { const t = $('toast'); t.textContent = m; t.classList.add('up'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('up'), ms); };
+
+const app = window.app = { S, toast, save, clock: 0, hist: [], editPose: false, last: { ...ZERO }, lines: [], recorder: new Recorder(), exporting: null, who: 1 };
+const ck = app.ck = k => app.who === 2 && CHAR.has(k) ? 'b:' + k : k; // key of the character being edited
+const audio = app.audio = new Audio(), lyrics = app.lyrics = new LyricView(); audio.vdur = S['dir.len'];
+let ui = null;
+
+// ---- state ----
+app.set = (k, v, from) => {
+  S[k] = v; if (k === 'man.body') loadBody(1, v).then(() => app.set('man.suit', v === 'female')); if (k === 'b:man.body') loadBody(2, v).then(() => app.set('b:man.suit', v === 'female')); if (k === 'duo.on') { if (v) { loadBody(2, S['b:man.body']); if (S['man.x'] === 0) app.set('man.x', -2.7); if (S['cam.zoom'] === 1) app.set('cam.zoom', .82); } else { app.setWho(1); if (S['man.x'] === -2.7) app.set('man.x', 0); if (S['cam.zoom'] === .82) app.set('cam.zoom', 1); } } if (k === 'aud.volume') audio.volume(v); if (k === 'aud.loop') audio.setLoop(v); if (k === 'dir.len') audio.vdur = v; if (k === 'lyr.font') useFont(v).catch(() => toast(`Could not load ${v}. Check your connection.`));
+  if (from !== 'input') ui?.sync(k); save();
+};
+app.snap = () => { app.hist.push(structuredClone(S)); if (app.hist.length > 30) app.hist.shift(); };
+app.undo = () => { const h = app.hist.pop(); if (!h) return toast('Nothing to undo.'); app.replace(h); };
+app.replace = o => { for (const k in S) delete S[k]; Object.assign(S, defaults(), o); loadBody(1, S['man.body']); if (S['duo.on']) loadBody(2, S['b:man.body']); else app.setWho(1); audio.volume(S['aud.volume']); audio.setLoop(S['aud.loop']); audio.vdur = S['dir.len']; if (S['lyr.fontUrl']) addFont(S['lyr.fontUrl']).catch(() => 0); useFont(S['lyr.font']).catch(() => 0); ui?.syncAll(); save(); };
+const KEEP = /^(gfx\.|aud\.|title\.text|title\.on|lyr\.)/;
+app.preset = (name, v = PRESETS[name]) => { app.snap(); const d = defaults(), n = {}; for (const k in S) n[k] = KEEP.test(k) || ['steps', 'poses', 'loops', 'keys', 'fonts', 'dir.on', 'dir.len', 'routes'].includes(k) ? S[k] : d[k]; app.replace({ ...n, ...structuredClone(v) }); };
+app.random = tab => { app.snap(); for (const k in PARAMS) { const p = PARAMS[k]; const n = k.replace('b:', ''); if (tab ? p.tab !== tab || k !== ck(n) : KEEP.test(k) || /^(title|post|cam|chair\.(x|y|z|pitch|roll)|man\.(x|y|yaw|roll|pitch|scale|wireframe)|mem\.(height|width|y|z)|m\.|void\.fog|torso|head|hand|duo)/.test(n)) continue; if (p.t === 'range') { const sp = (p.b - p.a) * (tab ? .35 : .22); S[k] = +clamp(p.d + (Math.random() + Math.random() - 1) * sp, p.a, p.b).toFixed(3); } else if (p.t === 'color') S[k] = '#' + new THREE.Color().setHSL(Math.random(), .45 + Math.random() * .55, .12 + Math.random() * .6).getHexString(); else if (p.t === 'select' && !/quality|aspect|body|place/i.test(k + p.l)) { const o = Array.isArray(p.opts) ? p.opts : Object.keys(p.opts); S[k] = o[Math.floor(Math.random() * o.length)]; } } if (!tab) for (const k of ['loop.name', 'b:loop.name']) S[k] = LOOP_NAMES[1 + Math.floor(Math.random() * (LOOP_NAMES.length - 1))]; ui.syncAll(); save(); };
+app.resetTab = tab => { app.snap(); const d = defaults(); for (const k in PARAMS) if (PARAMS[k].tab === tab && k === ck(k.replace('b:', ''))) S[k] = d[k]; if (tab === 'Body') loadBody(app.who, S[ck('man.body')]); if (tab === 'Pose') { S[ck('bones')] = {}; S[ck('pose.base')] = d[ck('pose.base')]; } if (tab === 'React') S.routes = d.routes; if (tab === 'Loop') S[ck('loop.name')] = d[ck('loop.name')]; ui.syncAll(); save(); };
+
+// ---- scene ----
+let stage, man, man2, chairs, motion, motion2; const bins = {}, bodies = {};
+async function loadBody(slot, n) {
+  const id = slot + n; if ((slot === 1 ? man : man2)?.id === id) return;
+  if (!bodies[id]) { if (man) toast('Loading the body'); try { bins[n] ??= loadBin(`/models/${n}.bin`, progress); const b = await bins[n]; bodies[id] ??= Object.assign(new Mannequin(b), { id }); } catch (e) { console.error(e); delete bins[n]; toast('The body could not load. Check your connection and pick it again.'); return; } }
+  if (S[slot === 1 ? 'man.body' : 'b:man.body'] !== n) return; const old = slot === 1 ? man : man2, m = bodies[id]; if (old) stage.scene.remove(old.group); stage.scene.add(m.group); m.setLod(stage.Q?.lod ?? 'hi'); if (slot === 1) man = m; else man2 = m; app.man = app.who === 2 && man2 ? man2 : man; stage.scene.traverse(o => { if (o.material?.isMeshStandardMaterial) o.material.needsUpdate = true; });
+}
+app.setWho = w => { if (app.who === w) return; if (app.editPose) app.setEdit(false); app.who = w; app.man = w === 2 && man2 ? man2 : man; ui?.syncAll(); };
+let got = 0; const progress = n => { got += n; const b = $('loadbar'); if (b) b.value = Math.min(1, got / 3.8e6); };
+
+// Quality: "auto" measures real frame time and moves one step at a time.
+const TIERS = ['low', 'medium', 'hd']; let tier = 1, ft = 0, fn = 0; app.quality = () => S['gfx.q'] === 'auto' ? TIERS[tier] : S['gfx.q'];
+function adapt(ms) { if (S['gfx.q'] !== 'auto' || app.exporting) return; ft += ms; if (++fn < 40) return; const a = ft / fn; ft = fn = 0; if (a > 34 && tier > 0) { tier--; adapt.cap = tier; } else if (a < 17.5 && tier < (adapt.cap ?? 2)) tier++; }
+const ratio = () => { const a = S['gfx.aspect']; if (a === 'fill') { const r = $('stage').getBoundingClientRect(); return r.width / Math.max(1, r.height); } const [x, y] = a.split(':'); return x / y; };
+function layout() { if (app.exporting) return; const r = $('stage').getBoundingClientRect(), a = ratio(); let w = r.width, h = w / a; if (h > r.height) { h = r.height; w = h * a; } const q = app.quality(), k = Math.min({ low: .75, medium: 1.25, hd: 2, ultra: 3 }[q], q === 'low' ? .75 : devicePixelRatio || 1), v = $('view'); v.style.width = w + 'px'; v.style.height = h + 'px'; stage.setSize(w * k, h * k, q); man?.setLod(stage.Q.lod); man2?.setLod(stage.Q.lod); }
+
+// One frame at time t. Preview and export share this function.
+function frame(t, dt, clock) {
+  const au = audio.features(t, dt, S, clock), run = audio.playing || app.exporting, E = app.E = resolve({ ...S, 'dir.on': S['dir.on'] && run }, t, au); app.last = au;
+  if (app.editPose) { for (const k in E) if (k.startsWith('move.') || k.startsWith('b:move.')) E[k] = 0; E['mem.shake'] = 0; E['eye.dart'] = E['b:eye.dart'] = 0; }
+  const mt = app.editPose ? 0 : clock; chairs.group.visible = E['chair.on'];
+  const body = (m, mo, X, on, still) => { m.group.visible = on; if (!on) return; m.look(X); mo.apply(m, { ...X, 'loop.name': still ? 'still' : X['loop.name'] }, X, dt, mt, au); };
+  body(man, motion, E, E['man.on'], app.editPose && app.who === 1); if (man2) body(man2, motion2, second(E), E['duo.on'], app.editPose && app.who === 2);
+  if (E['chair.on']) chairs.update(E, clock, au.phase, au.beatN); const d = lyrics.draw(E, t, au, stage.w, stage.h); stage.render(E, dt, clock, au, d.over, d.mem, app.editPose ? helpers : null);
+}
+let prev = 0;
+function tick(now) {
+  requestAnimationFrame(tick); if (app.exporting || document.hidden || !man) { prev = now; return; }
+  const ms = now - prev, dt = clamp(ms / 1000, .001, .05); prev = now; adapt(ms); layout(); const t = audio.time(); if (audio.playing) { app.clock = app.clock0 + t; } else app.clock += dt; if (app.editPose) placeDots();
+  frame(t, dt, app.clock); ui.tick(t, app.last);
+}
+
+// ---- pose editing: click a joint, turn it with the gizmo ----
+const helpers = new THREE.Scene(), JOINTS = ['head', 'neck02', 'spine01', 'spine03', 'spine05', 'jaw', ...['.L', '.R'].flatMap(s => ['clavicle', 'upperarm01', 'lowerarm01', 'wrist', 'upperleg01', 'lowerleg01', 'foot', 'finger1-1', 'finger2-1', 'finger3-1', 'finger4-1', 'finger5-1', 'finger1-2', 'finger2-2', 'finger3-2', 'finger4-2', 'finger5-2'].map(b => b + s))];
+app.joints = JOINTS; const dots = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(JOINTS.length * 3), 3)).setAttribute('color', new THREE.BufferAttribute(new Float32Array(JOINTS.length * 3), 3)), new THREE.PointsMaterial({ size: 11, sizeAttenuation: false, vertexColors: true, depthTest: false })); dots.frustumCulled = false; helpers.add(dots); const proxy = new THREE.Object3D(); helpers.add(proxy); let tc, sel = null, grab = null; const v = new THREE.Vector3(), Q = () => new THREE.Quaternion(), DEG = Math.PI / 180;
+const eul = a => new THREE.Quaternion().setFromEuler(new THREE.Euler(a[0] * DEG, a[1] * DEG, a[2] * DEG));
+function placeDots() { const p = dots.geometry.attributes.position, c = dots.geometry.attributes.color; JOINTS.forEach((n, i) => { app.man.byName[n].getWorldPosition(v); p.setXYZ(i, v.x, v.y, v.z); const s = n === sel; c.setXYZ(i, 1, s ? .13 : 1, s ? 0 : 1); if (s) proxy.position.copy(v); }); p.needsUpdate = c.needsUpdate = true; }
+app.selectJoint = n => { sel = app.sel = n; if (!n) { tc?.detach(); return; } proxy.quaternion.identity(); tc.attach(proxy); ui.joint(n); };
+app.setEdit = on => { app.editPose = on; if (!on) app.selectJoint(null); ui.sync('pose'); };
+function gizmo() { tc = new TransformControls(stage.cam, $('view')); tc.setMode('rotate'); tc.setSpace('world'); tc.setSize(.75); helpers.add(tc.getHelper()); tc.addEventListener('dragging-changed', e => { if (e.value) { app.snap(); const b = app.man.byName[sel], e0 = eul(S[ck('bones')][sel] ?? [0, 0, 0]); grab = { P: b.parent.getWorldQuaternion(Q()), L: b.quaternion.clone(), B: b.quaternion.clone().multiply(e0.invert()), R: proxy.quaternion.clone() }; } else { grab = null; proxy.quaternion.identity(); save(); } }); tc.addEventListener('objectChange', () => { if (!grab) return; const d = proxy.quaternion.clone().multiply(grab.R.clone().invert()), L = grab.P.clone().invert().multiply(d).multiply(grab.P).multiply(grab.L), e = new THREE.Euler().setFromQuaternion(grab.B.clone().invert().multiply(L)); S[ck('bones')][sel] = [e.x, e.y, e.z].map(q => +(q / DEG).toFixed(1)); ui.joint(sel); }); }
+function pick(e) { const r = $('view').getBoundingClientRect(); let best = 22, hit = null; for (const n of JOINTS) { app.man.byName[n].getWorldPosition(v).project(stage.cam); const d = Math.hypot((v.x + 1) / 2 * r.width + r.left - e.clientX, (1 - v.y) / 2 * r.height + r.top - e.clientY); if (d < best) { best = d; hit = n; } } if (hit) app.selectJoint(hit); }
+
+// ---- pointer: orbit, pan, zoom ----
+function pointers() {
+  const c = $('view'), P = new Map(); let moved = 0, d0 = 0; const cam = (k, x) => { const p = PARAMS[k]; app.set(k, +clamp(x, p.a, p.b).toFixed(3)); };
+  const pan = (dx, dy) => { const k = S['cam.distance'] * Math.tan(S['cam.fov'] * DEG / 2) * 2 / S['cam.zoom'] / c.clientHeight, y = S['cam.yaw'] * DEG; cam('cam.x', S['cam.x'] - dx * k * Math.cos(y)); cam('cam.z', S['cam.z'] + dx * k * Math.sin(y)); cam('cam.y', S['cam.y'] + dy * k); };
+  c.addEventListener('pointerdown', e => { P.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; try { c.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } if (P.size === 2) { const [a, b] = [...P.values()]; d0 = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+  c.addEventListener('pointermove', e => { const p = P.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; moved += Math.abs(dx) + Math.abs(dy); P.set(e.pointerId, [e.clientX, e.clientY]); if (tc.dragging || app.editPose && tc.axis) return; if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (d0) cam('cam.zoom', S['cam.zoom'] * d / d0); d0 = d; pan(dx / 2, dy / 2); } else if (e.buttons & 6 || e.shiftKey) pan(dx, dy); else { let y = S['cam.yaw'] - dx * .35; if (y > 180) y -= 360; if (y < -180) y += 360; cam('cam.yaw', y); cam('cam.pitch', S['cam.pitch'] + dy * .3); } });
+  const up = e => { P.delete(e.pointerId); d0 = 0; if (app.editPose && moved < 6 && e.type === 'pointerup' && !tc.axis) pick(e); }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up); c.addEventListener('contextmenu', e => e.preventDefault());
+  c.addEventListener('wheel', e => { e.preventDefault(); cam('cam.zoom', S['cam.zoom'] * Math.exp(-e.deltaY * .0012)); }, { passive: false }); c.addEventListener('dblclick', () => !app.editPose && ['cam.yaw', 'cam.pitch', 'cam.roll', 'cam.x', 'cam.y', 'cam.z', 'cam.zoom'].forEach(k => app.set(k, PARAMS[k].d)));
+}
+
+// ---- playback, songs, lyrics ----
+app.play = async () => { if (app.busy) return; if (audio.playing) { if (S['dir.on'] && S.keys.length) { const E = resolve({ ...S, routes: [] }, audio.time(), ZERO); for (const k in S.keys[0].v) S[k] = E[k]; ui.syncAll(); } audio.stop(); } else { app.clock0 = 0; audio.play(); } ui.play(); };
+app.seek = t => { audio.seek(t); if (S['dir.on'] && S.keys.length && !audio.playing) { const E = resolve({ ...S, routes: [] }, t, ZERO); for (const k in S.keys[0].v) S[k] = E[k]; ui.syncAll(); } };
+app.setLines = (L, note) => { app.lines = L; lyrics.set(L); ui.lyrics(note); };
+app.loadSong = async f => { app.busy = true; toast('Listening to the song', 60000); try { await audio.load(f, p => toast(`Listening to the song: ${Math.round(p * 100)}%`, 60000)); app.busy = false; app.setLines([]); ui.song(); const g = audio.an.genre[0][0]; toast(`${audio.meta.title || f.name}: ${Math.round(audio.an.bpm)} BPM, sounds like ${g}.`); app.play(); app.find(true); } catch (e) { toast(e.message, 7000); } app.busy = false; ui.play(); };
+app.demo = async () => { app.busy = true; toast('Making the demo song', 60000); try { const d = await demoSong(); audio.meta = { title: 'Never breaks (demo)', artist: 'membranahumanus' }; await audio.use(d.buf); app.setLines(d.lrc.map(x => ({ ...x })), 'Demo lyrics'); ui.song(); toast('Demo song ready.'); app.busy = false; app.play(); } catch (e) { toast(e.message, 7000); } app.busy = false; ui.play(); };
+app.find = async (auto, q) => { q ??= { title: audio.meta.title, artist: audio.meta.artist }; if (!q.title) return; ui.results(null); const r = await searchLyrics(q, audio.buf?.duration); ui.results(r); if (auto) { const b = r.find(x => x.synced && (!audio.buf || Math.abs((x.dur ?? 0) - audio.dur) < 6)); if (b) { app.useLyric(b); toast(`Synced lyrics found on ${b.src}.`); } else if (r.length) toast('Lyrics found. Pick a version in the Lyrics tab.'); } };
+app.useLyric = r => app.setLines(parseLyrics(r.synced || r.plain, audio.dur, audio.an?.beats), `${r.title} by ${r.artist}, from ${r.src}${r.synced ? '' : '. No timing in this version, so lines are spread over the song. Use tap sync to fix it.'}`);
+
+// ---- recording and export ----
+app.record = async () => { const r = app.recorder; if (r.m) { const o = await r.stop(); $('rec').classList.remove('on'); $('rec').textContent = 'Record'; if (o.blob.size < 1000) return toast('The recording was empty. Try again with a longer take.'); download(o.blob, `membranahumanus-${stamp()}.${o.ext}`); toast('Recording saved to your downloads.'); return; } if (!window.MediaRecorder) return toast('This browser cannot record. Use Export instead.'); audio.ac(); r.start($('view'), audio, 60, 24); $('rec').classList.add('on'); $('rec').textContent = 'Stop'; };
+app.still = (w, h) => { const c = $('view'); frame(audio.time(), .0001, app.clock); c.toBlob(b => download(b, `membranahumanus-${stamp()}.png`), 'image/png'); };
+app.render = async o => {
+  const wasPlaying = audio.playing; if (wasPlaying) app.play(); app.setEdit(false); const st = { cancel: false }; app.exporting = st; audio.exporting = true; audio.sm = {}; const c = $('view'), a = S['gfx.aspect'] === 'fill' ? 9 / 16 : ratio(), e = x => Math.round(x / 2) * 2; let w = o.short, h = o.short; if (a >= 1) w = e(o.short * a); else h = e(o.short / a);
+  try { await document.fonts.ready; stage.setSize(w, h, o.q); man.setLod('hi'); man2?.setLod('hi'); stage.mem.fresh = true; for (let i = 24; i > 0; i--) frame(Math.max(0, o.from - i / o.fps), 1 / o.fps, Math.max(0, o.from - i / o.fps)); const r = await offline({ canvas: c, frame: (t, dt) => frame(t, dt, t), audioBuf: audio.buf, from: o.from, to: o.to, fps: o.fps, mbps: o.mbps, format: o.format, onP: o.onP, cancelled: () => st.cancel }); if (r) { download(r.blob, `membranahumanus-${stamp()}.${r.ext}`); toast(r.silent ? 'Video saved without sound: this browser cannot encode audio in this format.' : 'Video saved to your downloads.', 6000); app.lastExport = r.blob; } else toast('Export canceled.'); return r; }
+  catch (x) { toast(x.message, 9000); } finally { app.exporting = null; audio.exporting = false; audio.sm = {}; stage.w = 0; stage.mem.fresh = true; }
+};
+app.capture = () => capture(S);
+
+// ---- chrome ----
+app.bare = on => { document.body.classList.toggle('bare', on); $('show').hidden = !on; if (on) { app.setEdit(false); wake(); if (!app.hinted) { app.hinted = true; toast('Press H or tap the scene to bring the controls back.'); } } };
+let wakeT; const wake = () => { const b = $('show'); b.classList.remove('idle'); clearTimeout(wakeT); wakeT = setTimeout(() => b.classList.add('idle'), 1800); };
+function chrome() {
+  $('play').onclick = app.play; $('open').onclick = () => $('fsong').click(); $('fsong').onchange = e => { const f = e.target.files[0]; if (f) app.loadSong(f); e.target.value = ''; }; $('hide').onclick = () => app.bare(true); $('show').onclick = () => app.bare(false); $('rec').onclick = app.record; $('stage').addEventListener('pointermove', wake); $('stage').addEventListener('pointerdown', wake); $('seek').oninput = e => app.seek(+e.target.value);
+  addEventListener('keydown', e => { const typing = e.target.matches('input:not([type=range],[type=checkbox]),textarea,select'); if (e.key === 'Escape' && document.body.classList.contains('bare')) return app.bare(false); if (typing || e.ctrlKey && e.key !== 'z' || e.metaKey && e.key !== 'z' || e.altKey) return; const k = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); return app.undo(); } if (k === ' ' && !e.target.matches('button,input')) { e.preventDefault(); app.play(); } else if (k === 'h') app.bare(!document.body.classList.contains('bare')); else if (k === 't') app.set('title.on', !S['title.on']); else if (k === 'k') ui.addKey(); else if (k === 'l') ui.tap(); else if (k === 'r') app.record(); else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); });
+  addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); }); addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(lrc|srt|txt|vtt)$/i.test(f.name)) f.text().then(t => app.setLines(parseLyrics(t, audio.dur, audio.an?.beats), f.name)); else if (/\.json$/i.test(f.name)) f.text().then(t => ui.importJSON(t)); else app.loadSong(f); });
+  audio.onend = () => { ui.play(); }; addEventListener('beforeunload', e => { if (app.exporting) e.preventDefault(); });
+}
+
+(async () => {
+  try {
+    stage = app.stage = new Stage($('view')); const [cb, ps] = await Promise.all([loadBin('/models/chair.bin', progress), fetch('/models/poses.json').then(r => { if (!r.ok) throw new Error('Could not load the poses.'); return r.json(); }), loadBody(1, S['man.body'])]);
+    if (!man) throw new Error('The body could not load. Reload the page to try again.'); chairs = app.chairs = new Chairs(cb); stage.scene.add(chairs.group); motion = app.motion = new Motion(ps); motion2 = new Motion(ps); if (S['duo.on']) loadBody(2, S['b:man.body']); app.poseNames = Object.keys(ps); app.frame = frame; ui = app.ui = buildUI(app); gizmo(); pointers(); chrome(); audio.volume(S['aud.volume']); audio.setLoop(S['aud.loop']); if (S['lyr.fontUrl']) addFont(S['lyr.fontUrl']).catch(() => 0); useFont(S['lyr.font']).catch(() => 0); await document.fonts.load('800 40px "Anybody Variable"', 'membrana'); layout(); app.clock0 = 0; requestAnimationFrame(t => { prev = t; tick(t); $('load').remove(); app.ready = true; });
+  } catch (e) { $('load').innerHTML = '<p></p>'; $('load').firstChild.textContent = e.message; console.error(e); }
+  if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) { const { polyfill } = await import('@microsoft/focusgroup-polyfill'); polyfill(); }
+})();

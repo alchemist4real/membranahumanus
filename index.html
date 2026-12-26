@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>membranahumanus</title>
+<meta name="description" content="A music visualizer: a mannequin pushes through an elastic membrane that never breaks. Upload a song, add lyrics, direct the scene, export video.">
+<meta name="theme-color" content="#0053f9">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta property="og:title" content="membranahumanus">
+<meta property="og:description" content="A mannequin pushes through an elastic membrane that never breaks. Upload a song and direct it.">
+<link rel="preload" href="/models/male.bin" as="fetch" crossorigin>
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<h1 class="sr">membranahumanus</h1>
+<main id="stage" aria-label="Scene">
+  <canvas id="view" aria-label="3D scene. Drag to orbit, scroll to zoom."></canvas>
+  <div id="load"><p>Loading the body</p><progress id="loadbar" max="1" value="0" aria-label="Loading"></progress></div>
+  <button type="button" id="show" class="ghost" hidden>Show controls</button>
+  <div id="toast" role="status" aria-live="polite"></div>
+</main>
+<section id="bar" aria-label="Playback">
+  <button type="button" id="play" class="key" aria-label="Play">Play</button>
+  <button type="button" id="open">Add song</button>
+  <div id="wave"><canvas id="wavecv" aria-hidden="true"></canvas><input type="range" id="seek" min="0" max="30" step="0.01" value="0" aria-label="Song position"></div>
+  <output id="clock">0:00</output>
+  <button type="button" id="rec">Record</button>
+  <button type="button" id="hide" title="Hide controls (H)">Hide</button>
+</section>
+<aside id="panel" aria-label="Controls">
+  <div id="find"><input type="search" id="q" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off"></div>
+  <div id="tabs" focusgroup="tablist nomemory" role="tablist" aria-label="Settings"></div>
+  <div id="panels"></div>
+</aside>
+<input type="file" id="fsong" accept="audio/*,video/mp4,.mp3,.wav,.m4a,.ogg,.flac,.opus,.aac" hidden>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
