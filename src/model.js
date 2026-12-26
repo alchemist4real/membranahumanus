@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EXPR, BODY } from './schema.js';
+import { Rig, skinned } from './rig.js';
 
 export async function loadBin(url, onBytes) {
   const res = await fetch(url);
@@ -38,26 +39,24 @@ const q0 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Q
 export class Mannequin {
   constructor(bin) {
     const { h, get } = bin; this.h = h; this.group = new THREE.Group();
-    this.base = get('pos'); this.pos = new Float32Array(this.base); const n = h.nv;
+    this.base = get('pos'); this.mp = new Float32Array(this.base); this.pos = new Float32Array(this.base); const n = h.nv;
     const g = this.geo = new THREE.BufferGeometry();
     this.idx = { hi: tri(get('hi')), lo: tri(get('lo')) };
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     this.nor = new Float32Array(n * 3); g.setAttribute('normal', new THREE.BufferAttribute(this.nor, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('skinIndex', new THREE.Uint8BufferAttribute(get('si'), 4)); g.setAttribute('skinWeight', new THREE.Uint8BufferAttribute(get('sw'), 4, true));
     const reg = get('reg'), lip = get('lip'), suit = get('suit'), a = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { a[i * 3] = lip[i] / 255; a[i * 3 + 1] = suit[i] / 127; a[i * 3 + 2] = reg[i]; }
     g.setAttribute('aReg', new THREE.BufferAttribute(a, 3)); g.setIndex(new THREE.BufferAttribute(this.idx.hi, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 9, 0), 40);
     // bones: local rotation uses world axes of the rest pose
-    this.bones = h.bones.map(b => { const o = new THREE.Bone(); o.name = b.n; return o; }); this.heads = h.bones.map(b => new THREE.Vector3(...b.h));
+    this.rig = new Rig(this, get); this.bones = h.bones.map(b => { const o = new THREE.Bone(); o.name = b.n; return o; }); this.heads = h.bones.map(b => new THREE.Vector3(...b.h));
     h.bones.forEach((b, i) => { if (b.p >= 0) this.bones[b.p].add(this.bones[i]); }); this.byName = Object.fromEntries(this.bones.map((b, i) => [b.name, b]));
-    this.skel = new THREE.Skeleton(this.bones, this.heads.map(p => new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z)));
     const U = this.U = { uSkin: { value: new THREE.Color() }, uLip: { value: new THREE.Color() }, uSuit: { value: new THREE.Color() }, uLipK: { value: 1 }, uSuitOn: { value: 0 } };
     const paint = m => { m.onBeforeCompile = s => { Object.assign(s.uniforms, U); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + COLOR_V).replace('#include <begin_vertex>', '#include <begin_vertex>\nvReg=aReg;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + COLOR_F).replace('#include <color_fragment>', 'diffuseColor.rgb=regionColor();').replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance*=diffuseColor.rgb;'); }; return m; };
-    this.mat = paint(new THREE.MeshPhysicalMaterial({ emissive: 0xffffff, emissiveIntensity: 0 })); this.mat.customProgramCacheKey = () => 'mh';
-    this.mesh = new THREE.SkinnedMesh(g, this.mat); this.mesh.add(this.byName.root ?? this.bones[0]); this.mesh.bind(this.skel, new THREE.Matrix4());
+    this.mat = skinned(paint(new THREE.MeshPhysicalMaterial({ emissive: 0xffffff, emissiveIntensity: 0 })), this.rig.U, 'mh');
+    this.mesh = new THREE.Mesh(g, this.mat); this.mesh.customDepthMaterial = skinned(new THREE.MeshDepthMaterial(), this.rig.U, 'mhs'); this.mesh.add(this.byName.root ?? this.bones[0]);
     this.mesh.frustumCulled = false; this.mesh.castShadow = this.mesh.receiveShadow = true;
-    const dm = depthOut(paint(new THREE.MeshBasicMaterial())); dm.customProgramCacheKey = () => 'mhd'; this.mesh.userData.depth = dm;
-    this.hull = new THREE.SkinnedMesh(g, hull('#000', .9)); this.hull.bind(this.skel, new THREE.Matrix4()); this.hull.frustumCulled = false; this.hull.userData.noDepth = true;
+    const dm = skinned(depthOut(paint(new THREE.MeshBasicMaterial())), this.rig.U, 'mhd'); this.mesh.userData.depth = dm;
+    this.hull = new THREE.Mesh(g, skinned(hull('#000', .9), this.rig.U, 'mhh')); this.hull.frustumCulled = false; this.hull.userData.noDepth = true;
     this.group.add(this.mesh, this.hull);
     // sparse morphs on the CPU
     this.morphs = {}; for (const m in h.morphs) { this.morphs[m] = { i: get('mi_' + m), d: get('md_' + m), b: h.morphs[m].b, d2: h.morphs[m].d, e: h.morphs[m].e, w: 0 }; }
@@ -72,7 +71,7 @@ export class Mannequin {
     // horns
     this.hornMat = new THREE.MeshPhysicalMaterial({ roughness: .35, clearcoat: .5 }); this.horns = [];
     for (const s of [1, -1]) { const pts = []; for (let i = 0; i <= 18; i++) { const t = i / 18; pts.push(new THREE.Vector3(s * (.42 + .75 * Math.sin(t * 1.9)), 1.05 + 1.75 * t, .45 - 1.1 * t * t + .5 * t)); } const cv = new THREE.CatmullRomCurve3(pts), tg = new THREE.TubeGeometry(cv, 40, .24, 14); const p = tg.attributes.position; for (let i = 0; i <= 40; i++) { const t = i / 40, ct = cv.getPointAt(t), k = Math.max(.02, (1 - t) ** .8) * (1 + .07 * Math.sin(t * 60)); for (let j = 0; j <= 14; j++) { const id = i * 15 + j; v0.fromBufferAttribute(p, id).sub(ct).multiplyScalar(k).add(ct); p.setXYZ(id, v0.x, v0.y, v0.z); } } tg.computeVertexNormals(); const m = new THREE.Mesh(tg, this.hornMat); m.castShadow = true; m.userData.depth = depthOut(new THREE.MeshBasicMaterial()); this.byName.head.add(m); this.horns.push(m); }
-    this.normals(true); this.placeBones(); this.lod = 'hi'; this.pose = {}; this.rootP = new THREE.Vector3();
+    this.rig.measure(this.base, this.heads, this.rig.def); this.size0 = this.rig.size(this.base, this.heads); this.size0.girth = Math.max(...[2, 3, 4].map(i => this.rig.def.max[i])); this.rebuild(true); this.lod = 'hi'; this.pose = {}; this.rootP = new THREE.Vector3();
   }
   normals(all) {
     const p = this.pos, N = this.nor, T = all ? this.idx.hi : this.faceTri;
@@ -81,16 +80,22 @@ export class Mannequin {
     this.geo.attributes.normal.needsUpdate = true; 
     for (let i = 0; i < N.length; i += 3) { if (!all && !this.faceV[i / 3]) continue; const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
   }
-  placeBones() {
-    const H = this.heads.map(p => p.clone()), E = { L: [new THREE.Vector3(...this.h.eyes.L[0]), this.h.eyes.L[1]], R: [new THREE.Vector3(...this.h.eyes.R[0]), this.h.eyes.R[1]] };
-    for (const n in this.morphs) { const m = this.morphs[n]; if (Math.abs(m.w) < 1e-4) continue; m.b.forEach((b, j) => H[b].add(v0.set(...m.d2[j]).multiplyScalar(m.w))); for (const s of ['L', 'R']) { E[s][0].add(v0.set(...m.e[s][0]).multiplyScalar(m.w)); E[s][1] += m.e[s][1] * m.w; } }
-    this.H = H; this.h.bones.forEach((b, i) => { this.bones[i].position.copy(H[i]); if (b.p >= 0) this.bones[i].position.sub(H[b.p]); this.skel.boneInverses[i].makeTranslation(-H[i].x, -H[i].y, -H[i].z); });
-    for (const s of ['L', 'R']) { const i = this.bones.indexOf(this.byName['eye.' + s]); this.eyes[s].position.copy(E[s][0]).sub(H[i]); this.eyes[s].scale.setScalar(Math.max(.02, E[s][1] * .985)); }
+  // Morphs, then layers, then joints: everything that changes the resting body.
+  rebuild(all) {
+    const Hm = this.heads.map(p => p.clone()), E = { L: [new THREE.Vector3(...this.h.eyes.L[0]), this.h.eyes.L[1]], R: [new THREE.Vector3(...this.h.eyes.R[0]), this.h.eyes.R[1]] }, R = this.rig;
+    for (const n in this.morphs) { const m = this.morphs[n]; if (Math.abs(m.w) < 1e-4) continue; m.b.forEach((b, j) => Hm[b].add(v0.set(...m.d2[j]).multiplyScalar(m.w))); for (const s of ['L', 'R']) { E[s][0].add(v0.set(...m.e[s][0]).multiplyScalar(m.w)); E[s][1] += m.e[s][1] * m.w; } }
+    const H = this.H = R.joints(Hm); R.shape(this.mp, this.pos, all ? null : this.faceV);
+    if (all) { const z = R.size(this.pos, H); R.lo = z.lo; } // soles stay on the ground when legs change length
+    if (Math.abs(R.lo) > 1e-5) { const y = R.lo; for (let b = 0; b < H.length; b++) { H[b].y -= y; R.M[b * 12 + 10] -= y; } R.hcNow.y -= y; const p = this.pos, c = R.cor, f = this.faceV; for (let i = 1, v = 0; i < p.length; i += 3, v++) if (all || f[v]) { p[i] -= y; if (all) c[i] -= y; } }
+    if (all) { R.measure(this.pos, H, R.cur, true); this.size = R.size(this.pos, H); R.rt.image.data.set(R.cur.r); R.rt.needsUpdate = true; this.geo.attributes.aCor.needsUpdate = this.geo.attributes.aBI.needsUpdate = this.geo.attributes.aBW.needsUpdate = true; }
+    this.h.bones.forEach((b, i) => { this.bones[i].position.copy(H[i]); if (b.p >= 0) this.bones[i].position.sub(H[b.p]); });
+    for (const s of ['L', 'R']) { const i = this.bones.indexOf(this.byName['eye.' + s]); this.eyes[s].position.copy(R.eye(E[s][0].toArray())).sub(H[i]); this.eyes[s].scale.setScalar(Math.max(.002, E[s][1] * .985 * R.headScale)); }
+    this.geo.attributes.position.needsUpdate = true; this.normals(all);
   }
-  setMorphs(get) {
-    let ch = false, body = false;
-    for (const n in this.morphs) { const m = this.morphs[n], w = get(n), dw = w - m.w; if (Math.abs(dw) < .002) continue; ch = true; if (BODY.includes(n)) body = true; const { i, d } = m, p = this.pos; for (let j = 0; j < i.length; j++) { const q = i[j] * 3; p[q] += d[j * 3] * dw; p[q + 1] += d[j * 3 + 1] * dw; p[q + 2] += d[j * 3 + 2] * dw; } m.w = w; }
-    if (!ch) return; this.geo.attributes.position.needsUpdate = true; this.normals(body); this.placeBones();
+  setMorphs(get, E) {
+    let ch = false, body = this.rig.read(E);
+    for (const n in this.morphs) { const m = this.morphs[n], w = get(n), dw = w - m.w; if (Math.abs(dw) < .002) continue; ch = true; if (BODY.includes(n)) body = true; const { i, d } = m, p = this.mp; for (let j = 0; j < i.length; j++) { const q = i[j] * 3; p[q] += d[j * 3] * dw; p[q + 1] += d[j * 3 + 1] * dw; p[q + 2] += d[j * 3 + 2] * dw; } m.w = w; }
+    if (ch || body) this.rebuild(body);
   }
   setLod(l) { if (l !== this.lod) { this.lod = l; this.geo.setIndex(new THREE.BufferAttribute(this.idx[l], 1)); } }
   look(E) {
@@ -98,14 +103,14 @@ export class Mannequin {
     const m = this.mat; m.roughness = E['man.roughness']; m.metalness = E['man.metal']; m.clearcoat = E['man.coat']; m.clearcoatRoughness = .2; m.emissiveIntensity = E['man.glow']; m.wireframe = E['man.wireframe'];
     this.eyeU.uIris.value.set(E['man.iris']); this.eyeU.uWhite.value.set(E['man.eyeball']); this.eyeU.uPupil.value = E['man.pupil'];
     this.hull.visible = E['man.outline']; this.hull.material.color.set(E['man.outlineColor']); this.hull.material.userData.u.uW.value = E['man.outlineWidth'] * .13;
-    const t = E['man.horns']; for (const h of this.horns) { h.visible = t > .01; h.scale.setScalar(Math.max(.01, t)); h.position.set(0, .55 * (1 - t), 0); h.material.color.set(E['man.hornColor']); h.userData.depth.color.set(E['man.hornColor']); }
+    const t = E['man.horns']; for (const h of this.horns) { h.visible = t > .01; const hs = this.rig.headScale; h.scale.setScalar(Math.max(.001, t * hs)); h.position.set(0, .55 * (1 - t) * hs, 0); h.material.color.set(E['man.hornColor']); h.userData.depth.color.set(E['man.hornColor']); }
   }
   // pose: {q:{bone:[x,y,z,w]}, p:[x,y,z]}
   blend(A, B, t) {
     for (const b of this.bones) { const a = A.q[b.name], c = B.q[b.name]; qa.set(...(a ?? [0, 0, 0, 1])); if (t > 0) { qb.set(...(c ?? [0, 0, 0, 1])); qa.slerp(qb, t); if (t > 1) qa.normalize(); } b.quaternion.copy(qa); }
     this.rootP.set(...A.p).lerp(v0.set(...B.p), t);
   }
-  scaleTo(A, k) { if (k === 1) return; for (const b of this.bones) { qa.set(...(A.q[b.name] ?? [0, 0, 0, 1])); b.quaternion.copy(qa.slerp(b.quaternion, k)); } }
+  scaleTo(A, k) { if (k === 1) return; this.rootP.sub(v0.set(...A.p)).multiplyScalar(k).add(v0); for (const b of this.bones) { qa.set(...(A.q[b.name] ?? [0, 0, 0, 1])); b.quaternion.copy(qa.slerp(b.quaternion, k)); } }
   add(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.multiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
   pre(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.premultiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
   // Shoulder rhythm: a raised arm also lifts the collarbone and shoulder, so the skin does not cave in.
@@ -120,6 +125,23 @@ export class Mannequin {
       const swing = new THREE.Quaternion().setFromUnitVectors(rest, rest.clone().applyQuaternion(R)); sh.quaternion.identity().slerp(swing, .42 * lift); up.quaternion.copy(sh.quaternion).invert().multiply(R);
     }
   }
+  // A twist belongs to the whole length of a limb, not to one joint: hand it over along the bones.
+  untwist() {
+    const part = (from, to, end, k, up) => { const b = this.byName[from], c = this.byName[to], i = this.bones.indexOf(b), e = this.bones.indexOf(this.byName[end]), a = v0.copy(this.H[e]).sub(this.H[up ? this.bones.indexOf(this.byName[up]) : i]).normalize(), q = b.quaternion, d = q.x * a.x + q.y * a.y + q.z * a.z, l = Math.hypot(d, q.w); if (l < 1e-5) return; let t = 2 * Math.atan2(d, q.w); if (t > Math.PI) t -= 2 * Math.PI; if (t < -Math.PI) t += 2 * Math.PI; if (Math.abs(t) < .01) return; qa.setFromAxisAngle(a, t * k);
+      if (up) { c.quaternion.multiply(qa); q.premultiply(qa.invert()); } else { c.quaternion.premultiply(qa); q.multiply(qa.invert()); } };
+    for (const s of ['.L', '.R']) { part('upperarm01' + s, 'upperarm02' + s, 'lowerarm01' + s, .55); part('upperleg01' + s, 'upperleg02' + s, 'lowerleg01' + s, .5); part('wrist' + s, 'lowerarm02' + s, 'wrist' + s, .6, 'lowerarm01' + s); }
+  }
+  // Final body for this frame: natural joints, contact, then keep the shape inside the picture.
+  finish(E, edit, other) { const R = this.rig; if (!edit) { this.settle(); this.untwist(); } R.fk(this.H); if (!edit && E['anat.touch']) { this.near(other); R.solve(this.H, this.pal, this.rel); } }
+  near(other) { this.pal = null; if (!other) return; const a = this.group, b = other.group; a.updateMatrix(); b.updateMatrix(); if (Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) > 14 * (a.scale.x * this.reach() + b.scale.x * other.reach())) return; const q = b.quaternion.clone().invert(), t = a.position.clone().sub(b.position).applyQuaternion(q).divideScalar(b.scale.x), r = q.multiply(a.quaternion); this.pal = other.rig; this.rel = { q: r.toArray(), t: t.toArray(), s: a.scale.x / b.scale.x }; }
+  reach() { return .5 * (this.size.arms / this.size0.arms + this.size.girth / this.size0.girth); }
+  place(E) {
+    const R = this.rig, g = this.group, z = this.size, o = this.size0; if (R.plain) { R.fit = 1; return; }
+    if (E['anat.fit']) { const k = R.fit = 1 / Math.max(1, z.height / o.height / 1.12, z.girth / o.girth / 2.1, z.arms / o.arms / 1.3); g.scale.multiplyScalar(k); if (!E['void.floor'] && !E['chair.on']) g.position.y += (o.height - z.height * k) * .5 * E['man.scale']; } else R.fit = 1;
+    // the front of the body keeps touching the membrane no matter how thick or thin it is
+    if (E['mem.on']) { R.fk(this.H); R.fk(this.heads, R.base); g.position.z += (R.front(R.def, R.base, g.quaternion) - R.front(R.cur, R, g.quaternion) * R.fit) * E['man.scale']; }
+  }
+  finger(side, i, amt) { if (!amt) return; v0.set(...this.h.flex[i + side]); for (let j = 1; j <= 3; j++) this.byName[`finger${i}-${j}${side}`].quaternion.multiply(qa.setFromAxisAngle(v0, amt * (i === 1 ? .6 : 1.45) * [0, .75, 1, .7][j])); }
   curl(side, amt, spread) {
     for (let i = 1; i <= 5; i++) { v0.set(...this.h.flex[i + side]); if (amt) for (let j = 1; j <= 3; j++) this.byName[`finger${i}-${j}${side}`].quaternion.multiply(qa.setFromAxisAngle(v0, amt * (i === 1 ? .6 : 1.45) * [0, .75, 1, .7][j])); }
     if (spread) { const q = side === '.L' ? 1 : -1; for (const [i, t] of [[2, 6], [4, -6], [5, -13]]) this.pre(`finger${i}-1${side}`, 0, 0, -q * t * spread); }

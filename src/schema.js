@@ -11,106 +11,143 @@ export const BLUE = '#0053f9', ORANGE = '#f96104';
 
 export const EXPR = ['eye_left_close', 'eye_right_close', 'eye_left_wide', 'eye_right_wide', 'eyes_squint', 'brows_down', 'brows_up', 'brows_inner_up', 'brows_outer_up',
   'mouth_open', 'lips_smile', 'lips_frown', 'lips_grimace', 'upper_lip_raise', 'lips_pout', 'lips_kiss', 'lips_press', 'lips_part', 'lips_flare', 'nose_wrinkle', 'nose_flare', 'neck_tense'];
-export const BODY = ['muscle', 'heavy', 'thin', 'long_fingers', 'big_head', 'alien', 'demon'];
+export const BODY = ['long_fingers', 'big_head', 'alien', 'demon'];
+// Layered anatomy. Every layer is a multiplier: 1 is the original body, and there is no upper or lower end.
+export const PART_NAMES = ['head', 'neck', 'chest', 'belly', 'hips', 'shoulder', 'upperarm', 'forearm', 'hand', 'thigh', 'calf', 'foot'], PAIRED = PART_NAMES.slice(5);
+export const PARTS = [...PART_NAMES.slice(0, 5), ...PAIRED.flatMap(p => [p + '.L', p + '.R'])], PART_LABEL = { upperarm: 'Upper arm', calf: 'Lower leg' };
+const LAYER = { bone: 'Bone', muscle: 'Muscle', fat: 'Fat', length: 'Length' }, partName = p => { const [a, s] = p.split('.'), n = PART_LABEL[a] ?? a[0].toUpperCase() + a.slice(1); return s ? `${s === 'L' ? 'Left' : 'Right'} ${n.toLowerCase()}` : n; };
+const mul = (k, l) => ({ k, l, t: 'range', d: 1, a: .1, b: 6, s: .01, log: true });
+const ANATOMY = ['all', ...PARTS].flatMap(p => Object.entries(LAYER).map(([l, n]) => ({ ...mul(`anat.${p}.${l}`, `${p === 'all' ? 'Whole body' : partName(p)} ${/^(head|hand|foot)/.test(p) && l === 'length' ? 'size' : p.startsWith('shoulder') && l === 'length' ? 'width' : n.toLowerCase()}`), part: p })));
 export const nice = s => { const q = s.replace(/_/g, ' '); return q[0].toUpperCase() + q.slice(1); };
 
+// The panel follows the order of the work: every mode holds a few sections, and every section starts with the settings
+// people reach for first. Whatever comes after `more` waits behind "More settings".
+const more = { t: 'more' }, quick = (label, v) => ({ t: 'quick', label, v });
+const FINGERS = ['thumb', 'index finger', 'middle finger', 'ring finger', 'little finger'], SIDES = [['L', 'Left'], ['R', 'Right']];
+export const MODES = [
+  { id: 'start', l: 'Start' }, { id: 'body', l: 'Body' }, { id: 'pose', l: 'Pose' }, { id: 'motion', l: 'Motion' }, { id: 'scene', l: 'Scene' }, { id: 'music', l: 'Music' }, { id: 'video', l: 'Video' },
+];
 export const TABS = [
-  { id: 'scene', l: 'Scene', items: [
-    h('Show', 'Turn each component on or off.'),
-    b('mem.on', 'Membrane', true), b('man.on', 'Mannequin', true), b('duo.on', 'Second mannequin', false), b('chair.on', 'Chair', false), b('lyr.on', 'Lyrics', true), b('title.on', 'Title', true), b('void.floor', 'Void floor', false), b('void.dust', 'Void particles', false),
-    h('Graphics'),
-    o('gfx.q', 'Quality', 'auto', ['auto', 'low', 'medium', 'hd', 'ultra']),
-    o('gfx.aspect', 'Frame ratio', 'fill', ['fill', '9:16', '16:9', '1:1', '4:5', '21:9']),
-    h('Title'),
-    x('title.text', 'Text', 'membranahumanus'), r('title.size', 'Size', .5, .1, 2), r('title.width', 'Letter width', 150, 50, 150, 1), r('title.y', 'Vertical position', .06, 0, 1), c('title.color', 'Color', '#ffffff'), r('title.alpha', 'Opacity', .9, 0, 1),
-    h('Finish'),
-    r('post.exp', 'Exposure', 1, .2, 2.5), r('post.contrast', 'Contrast', 1, .5, 1.8), r('post.sat', 'Saturation', 1.05, 0, 2), r('post.bloom', 'Bloom', .12, 0, 1.5), r('post.grain', 'Film grain', .05, 0, .5), r('post.vig', 'Vignette', .25, 0, 1), r('post.chroma', 'Color fringing', 0, 0, 1), r('post.pixel', 'Pixelate', 0, 0, 1),
+  { id: 'presets', m: 'start', l: 'Looks', items: [{ t: 'steps' }, h('Ready-made looks', 'Each one changes the whole scene. Your song, lyrics and poses stay.'), { t: 'presets' }] },
+  { id: 'show', m: 'start', l: 'Show and hide', items: [
+    b('man.on', 'Mannequin', true), b('duo.on', 'Second mannequin', false), b('mem.on', 'Membrane', true), b('chair.on', 'Chair', false), b('lyr.on', 'Lyrics', true), b('title.on', 'Title', true), b('void.floor', 'Floor', false), b('void.dust', 'Floating particles', false),
   ] },
-  { id: 'membrane', l: 'Membrane', items: [
+  { id: 'project', m: 'start', l: 'Save', items: [{ t: 'project' }] },
+  { id: 'credits', m: 'start', l: 'Credits', items: [{ t: 'credits' }] },
+
+  { id: 'look', m: 'body', l: 'Look', items: [
+    o('man.body', 'Mannequin', 'male', { male: 'Male', female: 'Female' }),
+    c('man.skin', 'Body color', ORANGE), quick('Surface', { Matte: { 'man.roughness': .8, 'man.coat': 0 }, Satin: {}, Glossy: { 'man.roughness': .15, 'man.coat': 1 }, Metal: { 'man.metal': 1, 'man.roughness': .22 }, Glowing: { 'man.glow': .9 }, Wire: { 'man.wireframe': true } }),
+    c('man.lips', 'Lip color', '#c93a00'), c('man.iris', 'Iris color', '#0053f9'), b('man.suit', 'Bodysuit', false), b('man.outline', 'Outline', false),
+    more, r('man.lipStrength', 'Lip color strength', .6, 0, 1), c('man.suitColor', 'Bodysuit color', '#c9b08c'), c('man.eyeball', 'Eyeball color', '#ffe9dc'), r('man.pupil', 'Pupil size', .4, .1, .9),
+    r('man.roughness', 'Roughness', .42, 0, 1), r('man.metal', 'Metal', 0, 0, 1), r('man.coat', 'Gloss coat', .35, 0, 1), r('man.glow', 'Glow', 0, 0, 1.5), r('man.outlineWidth', 'Outline width', .35, .05, 1), c('man.outlineColor', 'Outline color', '#0a0a0a'), b('man.wireframe', 'Wireframe', false),
+  ] },
+  { id: 'shape', m: 'body', l: 'Shape', items: [
+    { t: 'parts' }, ...ANATOMY,
+    more, r('anat.flex', 'Muscle flex', .6, 0, 3), b('anat.touch', 'Body parts touch, never overlap', true), b('anat.fit', 'Keep any shape in the frame', true),
+    h('Creature'), ...BODY.map(n => r('m.' + n, nice(n), 0, n === 'alien' || n === 'demon' ? 0 : -.5, 1.5)), r('man.horns', 'Horns', 0, 0, 1), c('man.hornColor', 'Horn color', '#1a0a08'),
+  ] },
+  { id: 'face', m: 'body', l: 'Face', items: [
+    { t: 'faces' },
+    r('jaw', 'Open jaw', .25, 0, 1), r('m.lips_smile', 'Smile', 0, -.3, 1.3), r('m.brows_down', 'Brows down', 0, -.3, 1.3), r('eye.x', 'Look left / right', 0, -1, 1), r('eye.y', 'Look up / down', 0, -1, 1),
+    more, r('jaw.x', 'Shift jaw', 0, -1, 1), r('eye.blink', 'Auto blink', .5, 0, 1), r('eye.dart', 'Darting eyes', .2, 0, 1),
+    h('Every face muscle'), ...EXPR.filter(n => n !== 'lips_smile' && n !== 'brows_down').map(n => r('m.' + n, nice(n), 0, -.3, 1.3)),
+  ] },
+  { id: 'place', m: 'body', l: 'Position', items: [
+    r('man.x', 'Left / right', 0, -10, 10), r('man.y', 'Up / down', 0, -8, 12), r('man.push', 'Push into the membrane', 0, -4, 4), r('man.yaw', 'Turn', 0, -180, 180, 1), r('man.scale', 'Scale', 1, .3, 2), more, r('man.roll', 'Roll', 0, -180, 180, 1), r('man.pitch', 'Pitch', 0, -180, 180, 1),
+  ] },
+
+  { id: 'pose', m: 'pose', l: 'Poses', items: [{ t: 'pose' }] },
+  { id: 'joints', m: 'pose', l: 'Adjust', items: [
+    { t: 'joints' },
+    more, h('Head and torso'), r('head.x', 'Head nod', 0, -45, 45, 1), r('head.y', 'Head turn', 0, -80, 80, 1), r('head.z', 'Head tilt', 0, -45, 45, 1), r('torso.x', 'Torso bend', 0, -40, 60, 1), r('torso.y', 'Torso twist', 0, -60, 60, 1), r('torso.z', 'Torso lean', 0, -40, 40, 1),
+  ] },
+  { id: 'hands', m: 'pose', l: 'Hands', items: [
+    { t: 'hands' }, r('hand.left', 'Left grip', 0, -.3, 1), r('hand.right', 'Right grip', 0, -.3, 1), r('hand.spread', 'Finger spread', 0, -.5, 1.5),
+    more, h('One finger at a time', '0 is straight as posed, 1 is fully curled.'), ...SIDES.flatMap(([s, n]) => FINGERS.map((f, i) => r(`fing.${s}.${i + 1}`, `${n} ${f}`, 0, -.3, 1))),
+  ] },
+
+  { id: 'loop', m: 'motion', l: 'Moves', items: [
+    { ...o('move.when', 'Move', 'music', { music: 'Only while playing', always: 'All the time', never: 'Never, hold the pose' }), one: true }, { t: 'loop' },
+    r('loop.speed', 'Speed', 1, .1, 4), r('loop.strength', 'Motion strength', 1, 0, 1.5), o('loop.ease', 'Motion feel', 'elastic', ['smooth', 'elastic', 'snap', 'linear', 'stepped']), b('loop.sync', 'Follow the beat', true), r('loop.bpm', 'BPM without music', 84, 30, 200, 1),
+    more, { t: 'loopedit' },
+  ] },
+  { id: 'extra', m: 'motion', l: 'Alive', items: [
+    h('Small motion on top', 'Added to any pose or move while the scene plays.'), quick('Mood', { Frozen: { 'move.breathe': 0, 'move.struggle': 0, 'move.push': 0, 'move.sway': 0 }, Calm: { 'move.breathe': .8, 'move.struggle': .05, 'move.push': .1, 'move.sway': .3 }, Restless: {}, Fighting: { 'move.struggle': 1.2, 'move.push': 1.2, 'move.tremble': .15 }, Shaking: { 'move.tremble': .9, 'move.struggle': .3 }, Floating: { 'move.sway': 1.3, 'move.breathe': 1, 'move.struggle': .1, 'move.push': 0 } }),
+    r('move.breathe', 'Breathe', .4, 0, 1.5), r('move.struggle', 'Struggle', .25, 0, 1.5), r('move.tremble', 'Tremble', 0, 0, 1), r('move.push', 'Push in and out', .3, 0, 2), r('move.sway', 'Sway', .15, 0, 1.5),
+  ] },
+
+  { id: 'membrane', m: 'scene', l: 'Membrane', items: [
+    quick('Material', { Frosted: {}, Clear: { 'mem.mode': 'clear', 'mem.gloss': .9, 'mem.roughness': .16 }, Latex: { 'mem.mode': 'latex', 'mem.translucency': 0, 'mem.gloss': 1, 'mem.roughness': .24 }, Skin: { 'mem.texture': .5, 'mem.glow': .3, 'mem.gloss': .35, 'mem.roughness': .5 }, Soap: { 'mem.mode': 'clear', 'mem.irid': .8, 'mem.gloss': 1, 'mem.roughness': .1, 'mem.wrinkle': .4 }, Silk: { 'mem.wrinkle': 1.7, 'mem.wrinkleScale': .3, 'mem.gloss': .7, 'mem.blur': .7 } }),
     o('mem.mode', 'Mode', 'frosted', { frosted: 'Frosted', clear: 'Clear', latex: 'Latex (opaque)' }),
-    c('mem.color', 'Color', BLUE), c('mem.color2', 'Fold color', '#0038c4'), r('mem.grad', 'Fold color mix', .25, 0, 1),
-    h('Material'),
-    r('mem.thickness', 'Thickness', .3, 0, 1), r('mem.blur', 'Blur', .5, 0, 1), r('mem.translucency', 'Translucency', .86, 0, 1), r('mem.depth', 'How deep you can see', .5, 0, 1), r('mem.clear', 'Clearness (clear mode)', .85, 0, 1), r('mem.refraction', 'Refraction', .35, 0, 1), r('mem.irid', 'Soap iridescence', 0, 0, 1),
+    c('mem.color', 'Color', BLUE), c('mem.color2', 'Fold color', '#0038c4'),
+    r('mem.thickness', 'Thickness', .3, 0, 1), r('mem.blur', 'Blur', .5, 0, 1), r('mem.translucency', 'Translucency', .86, 0, 1), r('mem.elasticity', 'Elasticity', .5, 0, 1), r('mem.wrinkle', 'Tension wrinkles', 1, 0, 2),
+    more, h('Material'), r('mem.grad', 'Fold color mix', .25, 0, 1), r('mem.depth', 'How deep you can see', .5, 0, 1), r('mem.clear', 'Clearness (clear mode)', .85, 0, 1), r('mem.refraction', 'Refraction', .35, 0, 1), r('mem.irid', 'Soap iridescence', 0, 0, 1),
     h('Elasticity'),
-    r('mem.elasticity', 'Elasticity', .5, 0, 1), r('mem.bounce', 'Bounce', .45, 0, 1), r('mem.damping', 'Damping', .35, 0, 1), r('mem.wave', 'Wave travel', .3, 0, 1), r('mem.wrinkle', 'Tension wrinkles', 1, 0, 2), r('mem.wrinkleScale', 'Wrinkle size', .5, 0, 1), r('mem.shake', 'Shake', 0, 0, 1), r('mem.ripple', 'Surface ripple', 0, 0, 1),
+    r('mem.bounce', 'Bounce', .45, 0, 1), r('mem.damping', 'Damping', .35, 0, 1), r('mem.wave', 'Wave travel', .3, 0, 1), r('mem.wrinkleScale', 'Wrinkle size', .5, 0, 1), r('mem.shake', 'Shake', 0, 0, 1), r('mem.ripple', 'Surface ripple', 0, 0, 1),
     h('Surface and light'),
     r('mem.gloss', 'Gloss', .55, 0, 1), r('mem.roughness', 'Roughness', .38, .05, 1), r('mem.glow', 'Inner glow', .1, 0, 1.5), r('mem.shadow', 'Shadow', .55, 0, 1), r('mem.texture', 'Skin texture', 0, 0, 1),
     h('Sheet'),
     b('mem.fill', 'Grow to fill the view', true), r('mem.height', 'Sheet height', 19, 8, 40, .1), r('mem.width', 'Sheet width', 1, .3, 2), r('mem.y', 'Vertical position', 11.4, 0, 20, .1), r('mem.z', 'Gap to the mannequin', 1.5, -4, 6),
   ] },
-  { id: 'void', l: 'Void', items: [
-    h('Space', 'Visible when the membrane is hidden, clear, or seen from the side.'),
+  { id: 'void', m: 'scene', l: 'Background', items: [
     o('void.kind', 'Background', 'gradient', ['plain', 'gradient', 'radial', 'mist', 'tunnel', 'stars']),
-    c('void.a', 'Main color', BLUE), c('void.b', 'Second color', '#001a66'), r('void.motion', 'Background motion', .3, 0, 2), r('void.scale', 'Pattern scale', .5, 0, 1), r('void.fog', 'Fog density', 0, 0, 1),
+    c('void.a', 'Main color', BLUE), c('void.b', 'Second color', '#001a66'),
+    more, r('void.motion', 'Background motion', .3, 0, 2), r('void.scale', 'Pattern scale', .5, 0, 1), r('void.fog', 'Fog density', 0, 0, 1),
     h('Floor'), o('void.floorKind', 'Floor type', 'plain', ['plain', 'grid', 'rings']), c('void.floorColor', 'Floor color', '#0046d6'), r('void.floorGloss', 'Floor gloss', .4, 0, 1),
     h('Particles'), r('void.dustAmount', 'Amount', .4, 0, 1), r('void.dustSize', 'Size', .35, 0, 1), c('void.dustColor', 'Color', '#ffffff'), r('void.dustSpeed', 'Speed', .4, 0, 2),
   ] },
-  { id: 'body', l: 'Body', items: [
-    o('man.body', 'Mannequin', 'male', { male: 'Male', female: 'Female' }),
-    c('man.skin', 'Body color', ORANGE), c('man.lips', 'Lip color', '#c93a00'), r('man.lipStrength', 'Lip color strength', .6, 0, 1),
-    b('man.suit', 'Bodysuit', false), c('man.suitColor', 'Bodysuit color', '#c9b08c'),
-    c('man.iris', 'Iris color', '#0053f9'), c('man.eyeball', 'Eyeball color', '#ffe9dc'), r('man.pupil', 'Pupil size', .4, .1, .9),
-    h('Surface'), r('man.roughness', 'Roughness', .42, 0, 1), r('man.metal', 'Metal', 0, 0, 1), r('man.coat', 'Gloss coat', .35, 0, 1), r('man.glow', 'Glow', 0, 0, 1.5), b('man.outline', 'Outline', false), r('man.outlineWidth', 'Outline width', .35, .05, 1), c('man.outlineColor', 'Outline color', '#0a0a0a'), b('man.wireframe', 'Wireframe', false),
-    h('Placement'), r('man.x', 'Left / right', 0, -10, 10), r('man.y', 'Up / down', 0, -8, 12), r('man.push', 'Push into the membrane', 0, -4, 4), r('man.yaw', 'Turn', 0, -180, 180, 1), r('man.roll', 'Roll', 0, -180, 180, 1), r('man.pitch', 'Pitch', 0, -180, 180, 1), r('man.scale', 'Scale', 1, .3, 2),
-    h('Shape'), ...BODY.map(n => r('m.' + n, nice(n), 0, n === 'alien' || n === 'demon' ? 0 : -.5, 1.5)), r('man.horns', 'Horns', 0, 0, 1), c('man.hornColor', 'Horn color', '#1a0a08'),
-  ] },
-  { id: 'face', l: 'Face', items: [
-    { t: 'faces' },
-    h('Eyes'), r('eye.x', 'Look left / right', 0, -1, 1), r('eye.y', 'Look up / down', 0, -1, 1), r('eye.blink', 'Auto blink', .5, 0, 1), r('eye.dart', 'Darting eyes', .2, 0, 1),
-    h('Jaw'), r('jaw', 'Open jaw', .25, 0, 1), r('jaw.x', 'Shift jaw', 0, -1, 1),
-    h('Expression'), ...EXPR.map(n => r('m.' + n, nice(n), 0, -.3, 1.3)),
-  ] },
-  { id: 'pose', l: 'Pose', items: [
-    { t: 'pose' },
-    h('Hands'), r('hand.left', 'Left grip', 0, -.3, 1), r('hand.right', 'Right grip', 0, -.3, 1), r('hand.spread', 'Finger spread', 0, -.5, 1.5),
-    h('Head and torso'), r('head.x', 'Head nod', 0, -45, 45, 1), r('head.y', 'Head turn', 0, -80, 80, 1), r('head.z', 'Head tilt', 0, -45, 45, 1), r('torso.x', 'Torso bend', 0, -40, 60, 1), r('torso.y', 'Torso twist', 0, -60, 60, 1), r('torso.z', 'Torso lean', 0, -40, 40, 1),
-  ] },
-  { id: 'loop', l: 'Loop', items: [
-    { t: 'loop' },
-    r('loop.speed', 'Speed', 1, .1, 4), r('loop.strength', 'Motion strength', 1, 0, 1.5), o('loop.ease', 'Motion feel', 'elastic', ['smooth', 'elastic', 'snap', 'linear', 'stepped']), b('loop.sync', 'Follow the beat', true), r('loop.bpm', 'BPM without music', 84, 30, 200, 1),
-    h('Extra motion'), r('move.breathe', 'Breathe', .4, 0, 1.5), r('move.struggle', 'Struggle', .25, 0, 1.5), r('move.tremble', 'Tremble', 0, 0, 1), r('move.push', 'Push in and out', .3, 0, 2), r('move.sway', 'Sway', .15, 0, 1.5),
-  ] },
-  { id: 'chair', l: 'Chair', items: [
+  { id: 'chair', m: 'scene', l: 'Chair', items: [
     c('chair.color', 'Color', ORANGE), o('chair.layout', 'Layout', 'single', ['single', 'tower', 'row', 'grid', 'circle', 'spiral', 'scatter']), r('chair.count', 'Count', 5, 1, 60, 1), r('chair.spacing', 'Spacing', 1, .2, 3), b('chair.press', 'Presses the membrane', true),
-    h('Placement'), r('chair.x', 'Left / right', 0, -15, 15), r('chair.y', 'Up / down', 0, -10, 20), r('chair.z', 'Front / back', 0, -15, 12), r('chair.yaw', 'Turn', 0, -180, 180, 1), r('chair.roll', 'Roll', 0, -180, 180, 1), r('chair.pitch', 'Pitch', 0, -180, 180, 1), r('chair.scale', 'Scale', 1, .1, 3),
+    more, h('Placement'), r('chair.x', 'Left / right', 0, -15, 15), r('chair.y', 'Up / down', 0, -10, 20), r('chair.z', 'Front / back', 0, -15, 12), r('chair.yaw', 'Turn', 0, -180, 180, 1), r('chair.roll', 'Roll', 0, -180, 180, 1), r('chair.pitch', 'Pitch', 0, -180, 180, 1), r('chair.scale', 'Scale', 1, .1, 3),
     h('Surface'), r('chair.roughness', 'Roughness', .38, 0, 1), r('chair.metal', 'Metal', 0, 0, 1), r('chair.glow', 'Glow', 0, 0, 1.5), b('chair.outline', 'Outline', true), r('chair.outlineWidth', 'Outline width', .4, .05, 1), c('chair.outlineColor', 'Outline color', '#0a0a0a'),
     h('Motion'), r('chair.spin', 'Constant spin', 0, -2, 2), r('chair.hop', 'Hop on the beat', 0, 0, 2), r('chair.wobble', 'Wobble', 0, 0, 1),
   ] },
-  { id: 'camera', l: 'Camera', items: [
-    { t: 'cam' },
-    r('cam.yaw', 'Orbit angle', 0, -180, 180, .5), r('cam.pitch', 'Height angle', 0, -85, 85, .5), r('cam.roll', 'Camera roll', 0, -180, 180, .5), r('cam.distance', 'Distance', 34, 4, 90, .1), r('cam.zoom', 'Zoom', 1, .3, 8), r('cam.fov', 'Lens (field of view)', 28, 8, 100, 1), r('cam.x', 'Focus X', 0, -12, 12), r('cam.y', 'Focus Y', 11.6, -2, 24), r('cam.z', 'Focus Z', 0, -10, 10),
-    h('Camera move'), o('cam.move', 'Move', 'breathe', ['still', 'breathe', 'orbit', 'swing', 'dolly', 'handheld', 'crane', 'spiral', 'auto cut']), r('cam.moveAmount', 'Amount', .3, 0, 1.5), r('cam.moveSpeed', 'Speed', .5, 0, 3),
+  { id: 'camera', m: 'scene', l: 'Camera', items: [
+    { t: 'cam' }, r('cam.zoom', 'Zoom', 1, .3, 8), o('cam.move', 'Camera move', 'breathe', ['still', 'breathe', 'orbit', 'swing', 'dolly', 'handheld', 'crane', 'spiral', 'auto cut']), r('cam.moveAmount', 'Move amount', .3, 0, 1.5), r('cam.moveSpeed', 'Move speed', .5, 0, 3),
+    more, r('cam.yaw', 'Orbit angle', 0, -180, 180, .5), r('cam.pitch', 'Height angle', 0, -85, 85, .5), r('cam.roll', 'Camera roll', 0, -180, 180, .5), r('cam.distance', 'Distance', 34, 4, 90, .1), r('cam.fov', 'Lens (field of view)', 28, 8, 100, 1), r('cam.x', 'Focus X', 0, -12, 12), r('cam.y', 'Focus Y', 11.6, -2, 24), r('cam.z', 'Focus Z', 0, -10, 10),
   ] },
-  { id: 'light', l: 'Light', items: [
+  { id: 'light', m: 'scene', l: 'Light', items: [
+    quick('Light setup', { Studio: {}, Hard: { 'light.power': 1.7, 'light.fill': .08, 'light.rim': .3 }, Soft: { 'light.power': .7, 'light.fill': 1.1, 'light.rim': .3 }, 'From below': { 'light.pitch': -45, 'light.yaw': 0, 'light.fill': .15 }, Backlit: { 'light.power': .25, 'light.back': 1.6, 'light.rim': 1.8 }, 'Two colors': { 'light.color': '#ff4d2e', 'light.rimColor': '#2e7bff', 'light.rim': 2.2, 'light.fill': .2 } }),
     h('Key light'), c('light.color', 'Color', '#ffffff'), r('light.power', 'Power', 1, 0, 3), r('light.yaw', 'Direction', -42, -180, 180, 1), r('light.pitch', 'Height', 42, -80, 89, 1),
-    h('Rim light'), c('light.rimColor', 'Color', '#cfe0ff'), r('light.rim', 'Power', .6, 0, 3), r('light.rimYaw', 'Direction', 75, -180, 180, 1),
+    more, h('Rim light'), c('light.rimColor', 'Color', '#cfe0ff'), r('light.rim', 'Power', .6, 0, 3), r('light.rimYaw', 'Direction', 75, -180, 180, 1),
     h('Fill light'), c('light.fillColor', 'Color', '#dfe8ff'), r('light.fill', 'Power', .45, 0, 2), r('light.back', 'Light from behind the membrane', .15, 0, 2),
   ] },
-  { id: 'music', l: 'Music', items: [{ t: 'music' },
-    h('Response', 'Every song is normalized per frequency band, so quiet and loud genres both drive the scene.'),
+  { id: 'title', m: 'scene', l: 'Title', items: [
+    x('title.text', 'Text', 'membranahumanus'), r('title.size', 'Size', .5, .1, 2), r('title.width', 'Letter width', 150, 50, 150, 1), r('title.y', 'Vertical position', .06, 0, 1), c('title.color', 'Color', '#ffffff'), r('title.alpha', 'Opacity', .9, 0, 1),
+  ] },
+  { id: 'finish', m: 'scene', l: 'Finish', items: [
+    quick('Film look', { Clean: { 'post.grain': 0, 'post.vig': 0, 'post.bloom': 0 }, Default: {}, Dreamy: { 'post.bloom': .7, 'post.contrast': .9, 'post.exp': 1.1 }, Film: { 'post.grain': .22, 'post.contrast': 1.15, 'post.sat': .85, 'post.vig': .5 }, 'Black and white': { 'post.sat': 0, 'post.contrast': 1.3 }, Broken: { 'post.chroma': .7, 'post.pixel': .25, 'post.grain': .2 } }),
+    r('post.exp', 'Exposure', 1, .2, 2.5), r('post.contrast', 'Contrast', 1, .5, 1.8), r('post.sat', 'Saturation', 1.05, 0, 2), r('post.bloom', 'Bloom', .12, 0, 1.5), r('post.grain', 'Film grain', .05, 0, .5), r('post.vig', 'Vignette', .25, 0, 1), r('post.chroma', 'Color fringing', 0, 0, 1), r('post.pixel', 'Pixelate', 0, 0, 1),
+  ] },
+
+  { id: 'music', m: 'music', l: 'Song', items: [{ t: 'music' }, r('aud.volume', 'Volume', .9, 0, 1), b('aud.loop', 'Repeat song', true),
+    more, h('How strongly the scene reacts', 'Every song is normalized per frequency band, so quiet and loud genres both drive the scene.'),
     o('aud.profile', 'Genre profile', 'auto', ['auto', 'EDM', 'Hip-hop', 'Pop', 'Rock / Metal', 'Acoustic / Ballad', 'Classical', 'Ambient', 'Jazz', 'Dangdut / Koplo']),
-    r('aud.sensitivity', 'Sensitivity', 1, 0, 3), r('aud.smoothing', 'Smoothing', .35, 0, .95), r('aud.threshold', 'Hit threshold', .35, 0, 1), r('aud.volume', 'Volume', .9, 0, 1), b('aud.loop', 'Repeat song', true)] },
-  { id: 'react', l: 'React', items: [{ t: 'routes' }] },
-  { id: 'lyrics', l: 'Lyrics', items: [{ t: 'lyrics' },
-    h('Look'),
+    r('aud.sensitivity', 'Sensitivity', 1, 0, 3), r('aud.smoothing', 'Smoothing', .35, 0, .95), r('aud.threshold', 'Hit threshold', .35, 0, 1)] },
+  { id: 'react', m: 'music', l: 'React', items: [{ t: 'routes' }] },
+  { id: 'lyrics', m: 'music', l: 'Lyrics', items: [{ t: 'lyrics' },
+    h('Look'), r('lyr.size', 'Size', 1, .2, 5), c('lyr.color', 'Color', '#ffffff'), c('lyr.active', 'Active word color', ORANGE), { t: 'fonts' },
     o('lyr.place', 'Place', 'front', { front: 'In front of the screen', emboss: 'Embossed, pushing the membrane', paint: 'Painted on the membrane', behind: 'Behind the membrane' }),
     o('lyr.style', 'Entrance', 'stretch', ['plain', 'fade', 'typewriter', 'word by word', 'karaoke', 'pop', 'rise', 'drop', 'blur', 'shatter', 'wave', 'glitch', 'stretch', 'giant', 'stack', 'marquee', 'circle', 'scatter', 'pulse']),
     o('lyr.orientation', 'Orientation', 'horizontal', ['horizontal', 'vertical left', 'vertical right', 'stacked letters', 'upside down', 'mirrored']),
-    r('lyr.angle', 'Rotation', 0, -180, 180, 1), r('lyr.size', 'Size', 1, .2, 5), r('lyr.x', 'Position X', .5, 0, 1), r('lyr.y', 'Position Y', .8, 0, 1), r('lyr.width', 'Block width', .84, .1, 1.4), o('lyr.align', 'Align', 'center', ['left', 'center', 'right']), r('lyr.leading', 'Line spacing', 1.05, .6, 2.5), r('lyr.tracking', 'Letter spacing', 0, -.1, 1), r('lyr.context', 'Lines before and after', 0, 0, 4, 1),
-    c('lyr.color', 'Color', '#ffffff'), c('lyr.active', 'Active word color', ORANGE), r('lyr.alpha', 'Opacity', 1, 0, 1), r('lyr.stroke', 'Letter outline', 0, 0, 1), c('lyr.strokeColor', 'Outline color', '#0a0a0a'), r('lyr.shadow', 'Shadow', .2, 0, 1), o('lyr.case', 'Case', 'as is', ['as is', 'UPPERCASE', 'lowercase']), r('lyr.reactive', 'React to music', .4, 0, 2), r('lyr.emboss', 'Emboss height', 1, .1, 4), r('lyr.offset', 'Time shift (seconds)', 0, -10, 10, .05),
-    h('Font'), { t: 'fonts' }, r('lyr.weight', 'Weight', 800, 100, 900, 50), r('lyr.stretch', 'Stretch', 100, 50, 200, 1), b('lyr.italic', 'Italic', false)] },
-  { id: 'direct', l: 'Direct', items: [{ t: 'timeline' }] },
-  { id: 'export', l: 'Export', items: [{ t: 'export' }] },
-  { id: 'presets', l: 'Presets', items: [{ t: 'presets' }] },
-  { id: 'credits', l: 'Credits', items: [{ t: 'credits' }] },
+    r('lyr.y', 'Position Y', .8, 0, 1), more, r('lyr.angle', 'Rotation', 0, -180, 180, 1), r('lyr.x', 'Position X', .5, 0, 1), r('lyr.width', 'Block width', .84, .1, 1.4), o('lyr.align', 'Align', 'center', ['left', 'center', 'right']), r('lyr.leading', 'Line spacing', 1.05, .6, 2.5), r('lyr.tracking', 'Letter spacing', 0, -.1, 1), r('lyr.context', 'Lines before and after', 0, 0, 4, 1),
+    r('lyr.alpha', 'Opacity', 1, 0, 1), r('lyr.stroke', 'Letter outline', 0, 0, 1), c('lyr.strokeColor', 'Outline color', '#0a0a0a'), r('lyr.shadow', 'Shadow', .2, 0, 1), o('lyr.case', 'Case', 'as is', ['as is', 'UPPERCASE', 'lowercase']), r('lyr.reactive', 'React to music', .4, 0, 2), r('lyr.emboss', 'Emboss height', 1, .1, 4), r('lyr.offset', 'Time shift (seconds)', 0, -10, 10, .05),
+    r('lyr.weight', 'Weight', 800, 100, 900, 50), r('lyr.stretch', 'Stretch', 100, 50, 200, 1), b('lyr.italic', 'Italic', false),] },
+
+  { id: 'direct', m: 'video', l: 'Shots', items: [{ t: 'timeline' }] },
+  { id: 'export', m: 'video', l: 'Export', items: [{ t: 'export' }] },
+  { id: 'graphics', m: 'video', l: 'Quality', items: [
+    o('gfx.q', 'Graphics', 'auto', ['auto', 'low', 'medium', 'hd', 'ultra']), o('gfx.aspect', 'Frame ratio', 'fill', ['fill', '9:16', '16:9', '1:1', '4:5', '21:9']),
+  ] },
 ];
 
 export const PARAMS = {};
 for (const t of TABS) for (const i of t.items) if (i.k) PARAMS[i.k] = { ...i, tab: t.l };
 // Everything on these tabs exists twice. The second character's copy is stored as "b:<key>".
-export const DUO_TABS = ['body', 'face', 'pose', 'loop'], B2 = { 'man.body': 'female', 'man.skin': '#ffc400', 'man.lips': '#c4470a', 'man.suitColor': '#ffb000', 'man.x': 2.7, 'loop.ease': 'elastic' };
+export const DUO_TABS = ['look', 'shape', 'face', 'place', 'pose', 'joints', 'hands', 'loop', 'extra'], B2 = { 'man.body': 'female', 'man.skin': '#ffc400', 'man.lips': '#c4470a', 'man.suitColor': '#ffb000', 'man.x': 2.7, 'loop.ease': 'elastic' };
 export const CHAR = new Set(['pose.base', 'loop.name', 'bones']);
-for (const t of TABS) if (DUO_TABS.includes(t.id)) for (const i of t.items) if (i.k) { CHAR.add(i.k); PARAMS['b:' + i.k] = { ...i, tab: t.l, ch: 2, d: B2[i.k] ?? i.d }; }
+for (const t of TABS) if (DUO_TABS.includes(t.id)) for (const i of t.items) if (i.k && !i.one) { CHAR.add(i.k); PARAMS['b:' + i.k] = { ...i, tab: t.l, ch: 2, d: B2[i.k] ?? i.d }; }
 export const second = E => { const o = { ...E }; for (const k of CHAR) o[k] = E['b:' + k]; return o; };
 
 export const DEFAULT_ROUTES = [

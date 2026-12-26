@@ -22,7 +22,6 @@ M={ # expressions
 'mouth_open':X('mouth-open'),'lips_smile':X('mouth-corner-puller'),'lips_frown':X('mouth-depression'),'lips_grimace':X('mouth-retraction'),'upper_lip_raise':X('mouth-elevation'),'lips_pout':X('mouth-protusion'),'lips_kiss':X('mouth-pursing'),'lips_press':X('mouth-compression'),'lips_part':X('mouth-parling'),'lips_flare':X('mouth-eversion'),
 'nose_wrinkle':{**X('nose-left-elevation'),**X('nose-right-elevation')},'nose_flare':{**X('nose-left-dilatation'),**X('nose-right-dilatation')},'neck_tense':X('neck-platysma'),
 # body
-'muscle':diff(u('max','average'),u('average','average')),'heavy':diff(u('average','max'),u('average','average')),'thin':diff(u('average','min'),u('average','average')),
 'long_fingers':{**both('armslegs/*-hand-fingers-length-incr'),**scale(both('armslegs/*-hand-fingers-diameter-decr'),.7)},
 'big_head':{'head/head-scale-vert-incr':1,'head/head-scale-horiz-incr':1,'head/head-scale-depth-incr':1},
 # creatures
@@ -41,6 +40,13 @@ Wk=np.zeros((len(V),len(keep)))
 for i,b in enumerate(BN):
     t=next(a for a in anc(b) if a in keep);t='head' if t in('eye.L','eye.R') else t
     Wk[:,keep.index(t)]+=W[:,i]
+from anatomy import anatomy,spread,PARTS,SEGS,part_of
+# the chest must not travel with the arm: sharpen the arm's share where the two meet, then soften the seam below
+def firm(W,A,B,lo,wd):
+    a=np.array([b.startswith(A) for b in keep]);t=np.array([b.startswith(B) for b in keep]);wa=W[:,a].sum(1,keepdims=True);wt=W[:,t].sum(1,keepdims=True);f=wa/np.maximum(wa+wt,1e-9);x=np.clip((f-lo)/wd,0,1);n=x*x*(3-2*x);mv=np.where((wa>1e-6)&(wt>1e-6),np.maximum(f-n,0)*(wa+wt),0)
+    return np.where(a[None],W*(1-mv/np.maximum(wa,1e-9)),np.where(t[None],W*(1+mv/np.maximum(wt,1e-9)),W))
+Wk=firm(Wk,('clavicle','shoulder','upperarm'),('spine',),.35,.6);Wk=firm(Wk,('upperarm',),('clavicle','shoulder','spine'),.3,.6)
+un=Wk.sum(1)==0;Wide=np.where(un[:,None],Wk,spread(v,BODY,Wk,keep,3));Wk=np.where(un[:,None],Wk,spread(v,BODY,Wk,keep))
 # --- surface
 S,F1=catmull(BODY,len(V));nb=len(V)
 TE=np.vstack([sub('helper-upper-teeth'),sub('helper-lower-teeth')]);TG=sub('helper-tongue')
@@ -74,8 +80,15 @@ body=np.minimum(np.minimum(f1,leg),f2)
 suit=body;suit[reg>0]=-1
 suit8=np.clip(suit/.5*127,-127,127).astype(np.int8)
 # skin
-idx=np.argsort(-WW,1)[:,:4];w4=np.take_along_axis(WW,idx,1);w4/=np.maximum(w4.sum(1,keepdims=True),1e-9)
-w8=np.round(w4*255).astype(int);w8[:,0]+=255-w8.sum(1)
+def top(a,k):
+    """keep k entries without a jump: the first one left out is subtracted from the rest"""
+    I=np.argsort(-a,1)[:,:k+1];w=np.take_along_axis(a,I,1);w=(w-w[:,-1:])[:,:k];I=I[:,:k];w/=np.maximum(w.sum(1,keepdims=True),1e-12);w=np.round(w*65535).astype(int);w[:,0]+=65535-w.sum(1);return I.astype(np.uint8),w.astype(np.uint16)
+idx,w8=top(WW,4)
+# anatomy: cage arrays share the first rows of the lifted mesh
+an_e=[(v[np.unique(sub(q))].max(0)+v[np.unique(sub(q))].min(0))/2+off for q in('helper-l-eye','helper-r-eye')]
+AN=anatomy(v+off,BODY,Wk,keep,np.array([hd(b) for b in keep]),mix(diff(u('max','average'),u('average','average'))),mix(diff(u('average','max'),u('average','average'))),None,an_e)
+ca=order_[:int(used[:nb].sum())]                 # smooth fields are stored on the cage only, the app lifts them
+pI,pW=top(AN['pw'][ca],3);bI,bW=top(AN['broad'][ca],6);wI,wW=top(Wide[ca],6);u16=lambda a:np.round(np.clip(a,0,1)*65535).astype(np.uint16)
 # eyes
 E_={'L':np.unique(sub('helper-l-eye')),'R':np.unique(sub('helper-r-eye'))}
 def eye(vv): return {s:((vv[e].max(0)+vv[e].min(0))/2,(vv[e].max(0)-vv[e].min(0)).max()/2) for s,e in E_.items()}
@@ -88,7 +101,11 @@ def put(name,a,sc=None):
     b=a.tobytes();b+=b'\0'*(-len(b)%4);hdr.setdefault('buf',{})[name]=dict(o=off_,n=int(a.size),t=str(a.dtype),**({'s':sc} if sc else {}));blobs.append(b);off_+=len(b)
 s=float(abs(P).max()/32767);put('pos',np.round(P/s).astype(np.int16),s)
 put('hi',quad_hi.astype(np.uint16) if len(P)<65536 else quad_hi.astype(np.uint32));put('lo',quad_lo.astype(np.uint16))
-put('si',idx.astype(np.uint8));put('sw',w8.astype(np.uint8));put('reg',reg);put('lip',(lw*255).astype(np.uint8));put('suit',suit8)
+put('si',idx.astype(np.uint8));put('sw',w8);put('reg',reg);put('lip',(lw*255).astype(np.uint8));put('suit',suit8)
+for nm,q in(('cor',AN['cor'][ca]),('mid',AN['mid'][ca])): z=float(abs(q).max()/32767);put(nm,np.round(q/z).astype(np.int16),z)
+put('wi',wI);put('ww',wW);put('pi',pI);put('pw',pW);put('bi',bI);put('bw',bW);put('lay',u16(np.stack([AN[q][ca] for q in('m','f','flex')],1)));put('seg',AN['seg'][ca].astype(np.uint8));put('st',u16(AN['st'][ca]))
+hdr['next']=len(ext)
+hdr['parts']=PARTS;hdr['segs']=SEGS;hdr['partOf']=[PARTS.index(part_of(b)) for b in keep];hdr['axis']=AN['axis'];hdr['hc']=AN['hc'].round(4).tolist()
 hdr['eyes']={a:[(c+off).round(4).tolist(),round(float(r),4)] for a,(c,r) in e0.items()}
 hdr['morphs']={}
 for n,d in M.items():

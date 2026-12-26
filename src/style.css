@@ -1,6 +1,6 @@
 @import '@fontsource-variable/anybody/standard.css';
 @import '@fontsource-variable/instrument-sans/standard.css';
-:root { --blue: #0053f9; --deep: #0040c4; --orange: #f96104; --ink: #0a0a0a; --line: 1.5px solid var(--ink); --side: 348px; color-scheme: dark; }
+:root { --blue: #0053f9; --deep: #0040c4; --orange: #f96104; --ink: #0a0a0a; --line: 1.5px solid var(--ink); --side: 372px; color-scheme: dark; }
 @property --fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
 * { box-sizing: border-box; }
@@ -47,7 +47,31 @@ body.bare #panel, body.bare #bar { display: none; }
 #rec.on { background: #e3122a; color: #fff; }
 
 #panel { grid-area: panel; display: flex; flex-direction: column; min-height: 0; background: var(--blue); border-left: var(--line); }
-#find { padding: 10px 14px 4px; }
+#find { padding: 10px 14px; display: flex; gap: 12px; align-items: center; }
+#find input[type=search] { flex: 1; min-width: 0; }
+#find label { flex: none; display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
+#modes { flex: none; display: flex; background: var(--ink); padding: 5px; gap: 2px; }
+#modes button { flex: 1 1 auto; min-height: 40px; padding: 4px 3px; border: 0; background: none; color: #fff; font-size: 13.5px; }
+#modes button:hover { background: #2b2b2b; }
+#modes button[aria-current] { background: var(--orange); color: var(--ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+#views { position: absolute; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); right: 12px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+#views button { pointer-events: auto; min-height: 32px; padding: 4px 10px; font-size: 13px; }
+#views button.on { background: #fff; color: var(--ink); }
+.more { border-top: 1.5px solid rgb(255 255 255 / .35); margin-top: 6px; }
+.more > summary { padding: 12px 0; font-weight: 700; cursor: pointer; }
+.morein { display: grid; gap: 10px; padding-bottom: 6px; }
+.morein > h2:first-child { border: 0; margin: 0; padding: 0; }
+.foot { margin-top: 14px; }
+.quick { display: grid; gap: 6px; }
+.steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+.steps li { display: grid; gap: 5px; }
+.steps button { justify-content: flex-start; }
+.poses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.pose { display: grid; grid-template-columns: 100%; justify-items: stretch; gap: 0; padding: 0; overflow: hidden; font-size: 12px; font-weight: 550; line-height: 1.2; align-content: start; }
+.pose i { display: block; aspect-ratio: 3 / 4; background: var(--deep) url(/poses.webp) 0 0 / 500% 500%; }
+.pose { padding-bottom: 5px; }
+.pose i { margin-bottom: 5px; }
+.pose[aria-pressed=true] { background: var(--orange); outline: 3px solid #fff; outline-offset: -1px; }
 input[type=search], input[type=text], input[type=url], textarea, select, input[type=number] { width: 100%; min-height: 34px; padding: 6px 10px; background: var(--deep); border: 1.5px solid rgb(255 255 255 / .5); border-radius: 7px; }
 ::placeholder { color: rgb(255 255 255 / .8); }
 select { cursor: pointer; }
@@ -118,7 +142,7 @@ body.drop::after { content: "Drop the song"; position: fixed; inset: 0; display:
 @media (max-width: 760px) {
   body { grid-template: "stage" minmax(0, 1fr) "bar" auto "panel" 46dvh / minmax(0, 1fr); }
   #panel { border-left: 0; border-top: var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  #bar { padding: 6px 8px; gap: 6px; } #bar button { padding: 6px 9px; min-height: 40px; } #clock { min-width: 38px; font-size: 12px; } #play { min-width: 56px; }
-  .chk, .two { min-height: 44px; } #q, .in input, .in select, .in textarea { font-size: 16px; }
+  #bar { padding: 6px 8px; gap: 5px; } #bar button { padding: 6px 8px; font-size: 13px; min-height: 40px; } #clock { min-width: 38px; font-size: 12px; } #play { min-width: 56px; }
+  .chk, .two { min-height: 44px; } #modes button { min-height: 44px; font-size: 13px; } #views { gap: 4px; flex-wrap: nowrap; left: 6px; right: 6px; } #views button { padding: 4px 6px; font-size: 12px; } #wave { min-width: 24px; } #q, .in input, .in select, .in textarea { font-size: 16px; }
 }
-@media (max-height: 480px) and (min-width: 561px) { body { --side: 300px; grid-template: "stage panel" minmax(0, 1fr) "bar panel" auto / minmax(0, 1fr) var(--side); } }
+@media (max-height: 480px) and (min-width: 561px) { body { --side: 340px; grid-template: "stage panel" minmax(0, 1fr) "bar panel" auto / minmax(0, 1fr) var(--side); } }
