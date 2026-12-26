@@ -65,13 +65,13 @@ shy=hd('upperarm01.L')[1];shx=abs(hd('upperarm01.L')[0]);arm=np.zeros(len(P))
 for i,b in enumerate(keep):
     if isarm(b): arm+=WW[:,i]
 front=z>hd('spine01')[2]
-neckl=shy-np.where(front,1.15,1.5)+.10*x*x*(.6 if front.any() else 1)
+ss=lambda t:(lambda t:t*t*(3-2*t))(np.clip(t,0,1))
+neckl=shy-np.where(front,.34,.55)+1.6*ss((crx/shx-.12)/.62)
 f1=neckl-y                                   # below the scoop
 leg=y-(cro+.05+np.where(front,.95,.62)*np.maximum(crx-.22,0))  # above the leg line
-f2=(.42-arm)*2.2
+f2=np.minimum((.62-arm)*1.6,shx*(.74+.5*ss((shy-.15-y)/.9))-crx)  # armhole
 body=np.minimum(np.minimum(f1,leg),f2)
-strap=np.minimum(.085-abs(crx-shx*.60),np.minimum(y-neckl+.1,shy+1.2-y));strap=np.where(arm<.3,strap,-1)
-suit=np.maximum(body,strap);suit[reg>0]=-1
+suit=body;suit[reg>0]=-1
 suit8=np.clip(suit/.5*127,-127,127).astype(np.int8)
 # skin
 idx=np.argsort(-WW,1)[:,:4];w4=np.take_along_axis(WW,idx,1);w4/=np.maximum(w4.sum(1,keepdims=True),1e-9)

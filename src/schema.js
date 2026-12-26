@@ -108,7 +108,7 @@ export const TABS = [
 export const PARAMS = {};
 for (const t of TABS) for (const i of t.items) if (i.k) PARAMS[i.k] = { ...i, tab: t.l };
 // Everything on these tabs exists twice. The second character's copy is stored as "b:<key>".
-export const DUO_TABS = ['body', 'face', 'pose', 'loop'], B2 = { 'man.body': 'female', 'man.skin': '#ffc400', 'man.lips': '#c4470a', 'man.suit': true, 'man.suitColor': '#ffb000', 'man.x': 2.7, 'loop.ease': 'elastic' };
+export const DUO_TABS = ['body', 'face', 'pose', 'loop'], B2 = { 'man.body': 'female', 'man.skin': '#ffc400', 'man.lips': '#c4470a', 'man.suitColor': '#ffb000', 'man.x': 2.7, 'loop.ease': 'elastic' };
 export const CHAR = new Set(['pose.base', 'loop.name', 'bones']);
 for (const t of TABS) if (DUO_TABS.includes(t.id)) for (const i of t.items) if (i.k) { CHAR.add(i.k); PARAMS['b:' + i.k] = { ...i, tab: t.l, ch: 2, d: B2[i.k] ?? i.d }; }
 export const second = E => { const o = { ...E }; for (const k of CHAR) o[k] = E['b:' + k]; return o; };

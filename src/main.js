@@ -22,7 +22,7 @@ let ui = null;
 
 // ---- state ----
 app.set = (k, v, from) => {
-  S[k] = v; if (k === 'man.body') loadBody(1, v).then(() => app.set('man.suit', v === 'female')); if (k === 'b:man.body') loadBody(2, v).then(() => app.set('b:man.suit', v === 'female')); if (k === 'duo.on') { if (v) { loadBody(2, S['b:man.body']); if (S['man.x'] === 0) app.set('man.x', -2.7); if (S['cam.zoom'] === 1) app.set('cam.zoom', .82); } else { app.setWho(1); if (S['man.x'] === -2.7) app.set('man.x', 0); if (S['cam.zoom'] === .82) app.set('cam.zoom', 1); } } if (k === 'aud.volume') audio.volume(v); if (k === 'aud.loop') audio.setLoop(v); if (k === 'dir.len') audio.vdur = v; if (k === 'lyr.font') useFont(v).catch(() => toast(`Could not load ${v}. Check your connection.`));
+  S[k] = v; if (k === 'man.body') loadBody(1, v); if (k === 'b:man.body') loadBody(2, v); if (k === 'duo.on') { if (v) { loadBody(2, S['b:man.body']); if (S['man.x'] === 0) app.set('man.x', -2.7); if (S['cam.zoom'] === 1) app.set('cam.zoom', .82); } else { app.setWho(1); if (S['man.x'] === -2.7) app.set('man.x', 0); if (S['cam.zoom'] === .82) app.set('cam.zoom', 1); } } if (k === 'aud.volume') audio.volume(v); if (k === 'aud.loop') audio.setLoop(v); if (k === 'dir.len') audio.vdur = v; if (k === 'lyr.font') useFont(v).catch(() => toast(`Could not load ${v}. Check your connection.`));
   if (from !== 'input') ui?.sync(k); save();
 };
 app.snap = () => { app.hist.push(structuredClone(S)); if (app.hist.length > 30) app.hist.shift(); };
@@ -54,7 +54,7 @@ function frame(t, dt, clock) {
   const au = audio.features(t, dt, S, clock), run = audio.playing || app.exporting, E = app.E = resolve({ ...S, 'dir.on': S['dir.on'] && run }, t, au); app.last = au;
   if (app.editPose) { for (const k in E) if (k.startsWith('move.') || k.startsWith('b:move.')) E[k] = 0; E['mem.shake'] = 0; E['eye.dart'] = E['b:eye.dart'] = 0; }
   const mt = app.editPose ? 0 : clock; chairs.group.visible = E['chair.on'];
-  const body = (m, mo, X, on, still) => { m.group.visible = on; if (!on) return; m.look(X); mo.apply(m, { ...X, 'loop.name': still ? 'still' : X['loop.name'] }, X, dt, mt, au); };
+  const body = (m, mo, X, on, still) => { m.group.visible = on; if (!on) return; m.look(X); mo.apply(m, { ...X, 'loop.name': still ? 'still' : X['loop.name'] }, X, dt, mt, au); if (!app.editPose) m.settle(); };
   body(man, motion, E, E['man.on'], app.editPose && app.who === 1); if (man2) body(man2, motion2, second(E), E['duo.on'], app.editPose && app.who === 2);
   if (E['chair.on']) chairs.update(E, clock, au.phase, au.beatN); const d = lyrics.draw(E, t, au, stage.w, stage.h); stage.render(E, dt, clock, au, d.over, d.mem, app.editPose ? helpers : null);
 }

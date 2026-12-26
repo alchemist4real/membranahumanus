@@ -3,7 +3,7 @@ const EASE = { linear: x => x, smooth: x => x * x * (3 - 2 * x), elastic: x => x
 const n1 = x => Math.sin(x) * .5 + Math.sin(x * 2.17 + 1.3) * .3 + Math.sin(x * 4.31 + 4.1) * .2;
 export class Motion {
   constructor(poses) { this.base = poses; this.bt = 0; this.lastBeat = null; }
-  pose(S, n) { return S.poses[n] ?? this.base[n] ?? this.base.netral; }
+  pose(S, n) { return S.poses[n] ?? this.base[n] ?? this.base.neutral; }
   steps(S, name, au) { if (name === 'auto by song section') name = AUTO_LOOP[au.section] ?? 'slow press'; if (name === 'my loop') return S.steps.map(s => [s.pose, s.beats]); if (S.loops[name]) return S.loops[name].map(s => [s.pose, s.beats]); return LOOPS[name]; }
   apply(M, S, E, dt, t, au) {
     // loop clock in beats

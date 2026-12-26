@@ -29,8 +29,9 @@ export const depthOut = m => { // writes albedo + world z height
   };
   m.blending = THREE.NoBlending; m.toneMapped = false; m.fog = false; m.side = THREE.DoubleSide; return m;
 };
-const hull = (color) => { const u = { uW: { value: .03 } }; const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide }); m.userData.u = u;
-  m.onBeforeCompile = s => { s.uniforms.uW = u.uW; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uW;').replace('#include <begin_vertex>', 'vec3 transformed=position+normal*uW;'); }; return m; };
+// Inverted hull outline. Depth is pushed back so only silhouettes draw, never creases in the skin.
+const hull = (color, push) => { const u = { uW: { value: .03 }, uPush: { value: push } }; const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide }); m.userData.u = u;
+  m.onBeforeCompile = s => { s.uniforms.uW = u.uW; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uW;').replace('#include <begin_vertex>', 'vec3 transformed=position+normal*uW;').replace('#include <project_vertex>', '#include <project_vertex>\n{vec4 b=projectionMatrix*(mvPosition-vec4(0.,0.,uPush,0.)); gl_Position.z=b.z/b.w*gl_Position.w;}').replace('uniform float uW;', 'uniform float uW,uPush;'); s.uniforms.uPush = u.uPush; }; return m; };
 
 const q0 = new THREE.Quaternion(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), e0 = new THREE.Euler(), v0 = new THREE.Vector3(), D = Math.PI / 180;
 
@@ -56,7 +57,7 @@ export class Mannequin {
     this.mesh = new THREE.SkinnedMesh(g, this.mat); this.mesh.add(this.byName.root ?? this.bones[0]); this.mesh.bind(this.skel, new THREE.Matrix4());
     this.mesh.frustumCulled = false; this.mesh.castShadow = this.mesh.receiveShadow = true;
     const dm = depthOut(paint(new THREE.MeshBasicMaterial())); dm.customProgramCacheKey = () => 'mhd'; this.mesh.userData.depth = dm;
-    this.hull = new THREE.SkinnedMesh(g, hull('#000')); this.hull.bind(this.skel, new THREE.Matrix4()); this.hull.frustumCulled = false; this.hull.userData.noDepth = true;
+    this.hull = new THREE.SkinnedMesh(g, hull('#000', .9)); this.hull.bind(this.skel, new THREE.Matrix4()); this.hull.frustumCulled = false; this.hull.userData.noDepth = true;
     this.group.add(this.mesh, this.hull);
     // sparse morphs on the CPU
     this.morphs = {}; for (const m in h.morphs) { this.morphs[m] = { i: get('mi_' + m), d: get('md_' + m), b: h.morphs[m].b, d2: h.morphs[m].d, e: h.morphs[m].e, w: 0 }; }
@@ -107,6 +108,18 @@ export class Mannequin {
   scaleTo(A, k) { if (k === 1) return; for (const b of this.bones) { qa.set(...(A.q[b.name] ?? [0, 0, 0, 1])); b.quaternion.copy(qa.slerp(b.quaternion, k)); } }
   add(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.multiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
   pre(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.premultiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
+  // Shoulder rhythm: a raised arm also lifts the collarbone and shoulder, so the skin does not cave in.
+  // The upper arm keeps its direction. Skipped while editing a pose, so saved poses stay as authored.
+  settle() {
+    for (const [s, q] of [['.L', 1], ['.R', -1]]) {
+      const c = this.byName['clavicle' + s], sh = this.byName['shoulder01' + s], up = this.byName['upperarm01' + s], i = this.bones.indexOf(up), j = this.bones.indexOf(this.byName['lowerarm01' + s]);
+      const rest = v0.copy(this.H[j]).sub(this.H[i]).normalize(), R = sh.quaternion.clone().multiply(up.quaternion), dir = rest.clone().applyQuaternion(R).applyQuaternion(c.quaternion);
+      const e = Math.min(1, Math.max(0, (dir.y - rest.y) / 1.6)), lift = e * e * (3 - 2 * e); if (lift < 1e-3) continue;
+      const have = 2 * Math.asin(c.quaternion.z) * q, more = Math.max(0, .5 * lift - Math.max(0, have));
+      qa.setFromAxisAngle(new THREE.Vector3(0, 0, 1), more * q); c.quaternion.multiply(qa); R.premultiply(qa.invert());
+      const swing = new THREE.Quaternion().setFromUnitVectors(rest, rest.clone().applyQuaternion(R)); sh.quaternion.identity().slerp(swing, .42 * lift); up.quaternion.copy(sh.quaternion).invert().multiply(R);
+    }
+  }
   curl(side, amt, spread) {
     for (let i = 1; i <= 5; i++) { v0.set(...this.h.flex[i + side]); if (amt) for (let j = 1; j <= 3; j++) this.byName[`finger${i}-${j}${side}`].quaternion.multiply(qa.setFromAxisAngle(v0, amt * (i === 1 ? .6 : 1.45) * [0, .75, 1, .7][j])); }
     if (spread) { const q = side === '.L' ? 1 : -1; for (const [i, t] of [[2, 6], [4, -6], [5, -13]]) this.pre(`finger${i}-1${side}`, 0, 0, -q * t * spread); }
@@ -120,7 +133,7 @@ export class Chairs {
     this.max = 60; this.group = new THREE.Group();
     this.mat = new THREE.MeshPhysicalMaterial({ emissiveIntensity: 0, clearcoat: .25, clearcoatRoughness: .3 });
     this.mesh = new THREE.InstancedMesh(g, this.mat, this.max); this.mesh.castShadow = this.mesh.receiveShadow = true; this.mesh.frustumCulled = false; this.dm = depthOut(new THREE.MeshBasicMaterial()); this.mesh.userData.depth = this.dm;
-    this.hull = new THREE.InstancedMesh(g, hull('#000'), this.max); this.hull.instanceMatrix = this.mesh.instanceMatrix; this.hull.frustumCulled = false; this.hull.userData.noDepth = true; this.group.add(this.mesh, this.hull);
+    this.hull = new THREE.InstancedMesh(g, hull('#000', .12), this.max); this.hull.instanceMatrix = this.mesh.instanceMatrix; this.hull.frustumCulled = false; this.hull.userData.noDepth = true; this.group.add(this.mesh, this.hull);
   }
   update(E, t, beatPhase, beat) {
     const n = E['chair.layout'] === 'single' ? 1 : Math.round(E['chair.count']), s = E['chair.spacing'], M = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1).multiplyScalar(E['chair.scale']), rnd = i => { const v = Math.sin(i * 127.1 + 3.7) * 43758.5453; return v - Math.floor(v); }, k = E['chair.scale'];
