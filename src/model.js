@@ -111,6 +111,9 @@ export class Mannequin {
     this.rootP.set(...A.p).lerp(v0.set(...B.p), t);
   }
   scaleTo(A, k) { if (k === 1) return; this.rootP.sub(v0.set(...A.p)).multiplyScalar(k).add(v0); for (const b of this.bones) { qa.set(...(A.q[b.name] ?? [0, 0, 0, 1])); b.quaternion.copy(qa.slerp(b.quaternion, k)); } }
+  toward(D, k) { for (const b of this.bones) { const q = D.q[b.name]; qb.set(...(q ?? [0, 0, 0, 1])); if (k >= 1) b.quaternion.copy(qb); else b.quaternion.slerp(qb, k); } this.rootP.lerp(v0.set(...D.p), k); }
+  // Lower the hips by d while the feet stay where they are: hip, knee and ankle bend together.
+  dip(d) { if (d < 1e-3) return; this.rootP.y -= d; for (const s of ['.L', '.R']) { const kn = this.byName['lowerleg01' + s], up = this.byName['upperleg01' + s], ft = this.byName['foot' + s], i = this.bones.indexOf(up), j = this.bones.indexOf(kn), l = Math.abs(this.heads[i].y - this.heads[j].y), had = 2 * Math.acos(Math.min(1, Math.abs(kn.quaternion.w))), a = Math.min(.6, Math.sqrt(had * had / 4 + d / l) - had / 2) * 180 / Math.PI; this.add('upperleg01' + s, -a, 0, 0); this.add('lowerleg01' + s, 2 * a, 0, 0); if (ft) this.add('foot' + s, -a, 0, 0); } }
   add(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.multiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
   pre(name, x, y, z) { const b = this.byName[name]; if (b && (x || y || z)) b.quaternion.premultiply(qa.setFromEuler(e0.set(x * D, y * D, z * D))); }
   // Shoulder rhythm: a raised arm also lifts the collarbone and shoulder, so the skin does not cave in.
@@ -132,7 +135,14 @@ export class Mannequin {
     for (const s of ['.L', '.R']) { part('upperarm01' + s, 'upperarm02' + s, 'lowerarm01' + s, .55); part('upperleg01' + s, 'upperleg02' + s, 'lowerleg01' + s, .5); part('wrist' + s, 'lowerarm02' + s, 'wrist' + s, .6, 'lowerarm01' + s); }
   }
   // Final body for this frame: natural joints, contact, then keep the shape inside the picture.
-  finish(E, edit, other) { const R = this.rig; if (!edit) { this.settle(); this.untwist(); } R.fk(this.H); if (!edit && E['anat.touch']) { this.near(other); R.solve(this.H, this.pal, this.rel); } }
+  finish(E, edit, other) {
+    const R = this.rig; if (!edit) { this.settle(); this.untwist(); } R.fk(this.H); if (edit || !E['anat.touch']) { this.shove = null; return; }
+    const J = this.limb ??= ['upperarm01', 'lowerarm01', 'upperleg01', 'lowerleg01'].flatMap(n => [this.byName[n + '.L'], this.byName[n + '.R']]), was = J.map(b => b.quaternion.clone()); this.was = was; this.near(other); R.solve(this.H, this.pal, this.rel);
+  }
+  // When a hand slips past the other side of something, the way out flips. Turn towards it at a human pace instead of jumping.
+  calm(dt, t) {
+    const J = this.limb, was = this.was, R = this.rig; if (!J || !was) return void (this.shove = null); this.was = null; const run = this.shove && dt > 0 && Math.abs(t - this.shoveT) < .15; let slow = false; const now = J.map((b, i) => { const q = b.quaternion.clone().multiply(was[i].clone().invert()); if (run && was[i].angleTo(this.wasQ[i]) < 12 * dt + .05) { const p = this.shove[i], a = p.angleTo(q), m = 9 * dt; if (a > m) { q.copy(p.clone().slerp(q, m / a)); b.quaternion.copy(q).multiply(was[i]); slow = true; } } return q; }); if (slow) R.fk(this.H); this.shove = now; this.shoveT = t; this.wasQ = was;
+  }
   near(other) { this.pal = null; if (!other) return; const a = this.group, b = other.group; a.updateMatrix(); b.updateMatrix(); if (Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z) > 14 * (a.scale.x * this.reach() + b.scale.x * other.reach())) return; const q = b.quaternion.clone().invert(), t = a.position.clone().sub(b.position).applyQuaternion(q).divideScalar(b.scale.x), r = q.multiply(a.quaternion); this.pal = other.rig; this.rel = { q: r.toArray(), t: t.toArray(), s: a.scale.x / b.scale.x }; }
   reach() { return .5 * (this.size.arms / this.size0.arms + this.size.girth / this.size0.girth); }
   place(E) {

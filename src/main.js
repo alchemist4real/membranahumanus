@@ -9,6 +9,7 @@ import { Motion } from './motion.js';
 import { resolve, capture } from './director.js';
 import { Recorder, offline, download, stamp } from './export.js';
 import { buildUI } from './ui.js';
+import { compose, sample, Skeleton } from './dance.js';
 
 const $ = id => document.getElementById(id), KEY = 'membranahumanus.v1', clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const S = defaults(); try { const j = JSON.parse(localStorage.getItem(KEY)); if (j) Object.assign(S, j); } catch { /* storage blocked or broken: start fresh */ }
@@ -29,7 +30,7 @@ app.snap = () => { app.hist.push(structuredClone(S)); if (app.hist.length > 30) 
 app.undo = () => { const h = app.hist.pop(); if (!h) return toast('Nothing to undo.'); app.replace(h); };
 app.replace = o => { for (const k in S) delete S[k]; Object.assign(S, defaults(), o); loadBody(1, S['man.body']); if (S['duo.on']) loadBody(2, S['b:man.body']); else app.setWho(1); audio.volume(S['aud.volume']); audio.setLoop(S['aud.loop']); audio.vdur = S['dir.len']; if (S['lyr.fontUrl']) addFont(S['lyr.fontUrl']).catch(() => 0); useFont(S['lyr.font']).catch(() => 0); ui?.syncAll(); save(); };
 const KEEP = /^(move\.when|gfx\.|aud\.|title\.text|title\.on|lyr\.)/;
-app.preset = (name, v = PRESETS[name]) => { app.snap(); const d = defaults(), n = {}; for (const k in S) n[k] = KEEP.test(k) || ['steps', 'poses', 'loops', 'keys', 'fonts', 'dir.on', 'dir.len', 'routes'].includes(k) ? S[k] : d[k]; app.replace({ ...n, ...structuredClone(v) }); };
+app.preset = (name, v = PRESETS[name]) => { app.snap(); const d = defaults(), n = {}; for (const k in S) n[k] = KEEP.test(k) || ['steps', 'poses', 'loops', 'keys', 'fonts', 'dir.on', 'dir.len', 'routes', 'marks', 'again', 'dance.seed'].includes(k) || k.startsWith('dance.') ? S[k] : d[k]; app.replace({ ...n, ...structuredClone(v) }); };
 app.random = tab => { app.snap(); for (const k in PARAMS) { const p = PARAMS[k]; const n = k.replace('b:', ''); if (tab ? p.tab !== tab || k !== ck(n) : KEEP.test(k) || /^(title|post|cam|chair\.(x|y|z|pitch|roll)|man\.(x|y|yaw|roll|pitch|scale|wireframe)|mem\.(height|width|y|z)|m\.|void\.fog|torso|head|hand|fing|duo)/.test(n)) continue; if (p.log) S[k] = tab && !/\.all\./.test(k) ? +(2 ** ((Math.random() + Math.random() - 1) * 1.1)).toFixed(3) : 1; else if (p.t === 'range') { const sp = (p.b - p.a) * (tab ? .35 : .22); S[k] = +clamp(p.d + (Math.random() + Math.random() - 1) * sp, p.a, p.b).toFixed(3); } else if (p.t === 'color') S[k] = '#' + new THREE.Color().setHSL(Math.random(), .45 + Math.random() * .55, .12 + Math.random() * .6).getHexString(); else if (p.t === 'select' && !/quality|aspect|body|place/i.test(k + p.l)) { const o = Array.isArray(p.opts) ? p.opts : Object.keys(p.opts); S[k] = o[Math.floor(Math.random() * o.length)]; } } if (!tab) for (const k of ['loop.name', 'b:loop.name']) S[k] = LOOP_NAMES[1 + Math.floor(Math.random() * (LOOP_NAMES.length - 1))]; ui.syncAll(); save(); };
 app.resetTab = tab => { app.snap(); const d = defaults(); for (const k in PARAMS) if (PARAMS[k].tab === tab && k === ck(k.replace('b:', ''))) S[k] = d[k]; if (tab === 'Look') loadBody(app.who, S[ck('man.body')]); if (tab === 'Adjust') S[ck('bones')] = {}; if (tab === 'React') S.routes = d.routes; if (tab === 'Moves') S[ck('loop.name')] = d[ck('loop.name')]; ui.syncAll(); save(); };
 
@@ -56,21 +57,40 @@ function apart(a, b) { const at = (m, s, t, o) => { m.rig.center(s, t, tmp); ret
 // Body and Pose work in their own view: a full body, a camera of its own and no membrane in the way. The real shot stays untouched.
 app.work = { 'cam.yaw': 0, 'cam.pitch': 3, 'cam.roll': 0, 'cam.distance': 46, 'cam.zoom': 1, 'cam.fov': 28, 'cam.x': 0, 'cam.y': 9.4, 'cam.z': 0 };
 app.running = () => !!(audio.playing || audio.mic || app.exporting);
-app.working = () => (app.mode === 'body' || app.mode === 'pose') && !app.running() && !document.body.classList.contains('bare');
+app.working = () => (app.mode === 'dance' && !app.exporting || (app.mode === 'body' || app.mode === 'pose') && !app.running()) && !document.body.classList.contains('bare');
 app.editing = () => app.editPose && (app.force || !app.running());
+// ---- dance: record up to five positions of both characters, then let the dance maker connect them ----
+const PLACE = { x: 'man.x', y: 'man.y', z: 'man.push', yaw: 'man.yaw', pitch: 'man.pitch', roll: 'man.roll' }, LIMB = ['head.x', 'head.y', 'head.z', 'torso.x', 'torso.y', 'torso.z', 'hand.left', 'hand.right', 'hand.spread', ...['L', 'R'].flatMap(q => [1, 2, 3, 4, 5].map(i => `fing.${q}.${i}`))]; app.LIMB = LIMB;
+app.slot = -1; app.plan = null; let planOf = [];
+app.dance = () => {
+  if (!S.marks.length || !man) return app.plan = null; const two = !!(S['duo.on'] && man2), of = [S.marks, two, man, two ? man2 : null, audio.an, audio.dur, app.lines, S['loop.bpm'], S['dance.style'], S['dance.duo'], S['dance.energy'], S['dance.variety'], S['dance.words'], S['dance.every'], S['dance.travel'], S['dance.seed'], S.again]; if (app.plan && of.every((v, i) => v === planOf[i])) return app.plan; planOf = of;
+  const sk = m => new Skeleton(m.h, m.heads); app.plan = compose({ marks: S.marks, neutral: motion.base.neutral, sk: sk(man), sk2: two ? sk(man2) : null, song: audio.buf ? audio.an : null, dur: audio.dur, bpm: S['loop.bpm'], lines: app.lines, two, style: S['dance.style'], energy: S['dance.energy'], variety: S['dance.variety'], duo: S['dance.duo'], words: S['dance.words'], every: +S['dance.every'] || 0, seed: S['dance.seed'], again: S.again, travel: S['dance.travel'] }); app.names = man.bones.map(b => b.name).filter(n => !/^(jaw|eye)/.test(n)); ui?.dance?.(); return app.plan;
+};
+const danceAt = (who, t) => { const P = app.dance(); if (!P) return null; const D = sample(P, who === 1 ? 'a' : 'b', t, { overlap: S['dance.overlap'], hold: S['dance.hold'], groove: S['dance.groove'] }, app.names); if (!D) return null; D.go = D.side; if (D.near && man2) { const d = P.a.length && P.b.length ? S.marks[0].b?.x - S.marks[0].a.x : 1; D.go += D.near * .5 * (who === 1 ? 1 : -1) * Math.sign(d || 1); } return D; };
+app.record1 = (i = S.marks.length) => {
+  if (i > 4) return toast('Five positions is the most. Pick one to change it, or delete one.'); if (audio.playing) app.play(); app.snap(); const w = app.who, m = {}, keep = { ...app.work }, sel1 = sel; app.selectJoint(null);
+  for (const n of S['duo.on'] && man2 ? [1, 2] : [1]) { app.who = n; app.man = n === 2 ? man2 : man; const q = app.capturePose(); for (const b in q.q) if (/^(jaw|eye)/.test(b)) delete q.q[b]; for (const k in PLACE) q[k] = S[ck(PLACE[k])]; m[n === 1 ? 'a' : 'b'] = q; } app.who = w; app.man = w === 2 && man2 ? man2 : man;
+  Object.assign(app.work, { 'cam.yaw': 0, 'cam.pitch': 3, 'cam.x': 0, 'cam.y': 10, 'cam.z': 0, 'cam.zoom': 1 }); app.capturePose(); const v = $('view'), c = document.createElement('canvas'), h = v.height * .86, wd = Math.min(v.width, h * .8); c.width = 96; c.height = 120; c.getContext('2d').drawImage(v, (v.width - wd) / 2, v.height * .07, wd, h, 0, 0, 96, 120); m.img = c.toDataURL('image/jpeg', .8); Object.assign(app.work, keep);
+  const L = [...S.marks]; L[i] = m; S.marks = L; app.slot = i === L.length - 1 && i < 4 ? -1 : i; if (sel1) app.selectJoint(sel1); ui.slots(); save(); return true;
+};
+app.showMark = i => { const m = S.marks[i]; if (!m) return; if (audio.playing) app.play(); app.snap(); S.scratch = { a: m.a, b: m.b ?? S.scratch.b }; for (const [p, q, n] of [['', m.a, 'a'], ['b:', m.b, 'b']]) { if (!q) continue; S[p + 'bones'] = {}; for (const k of LIMB) S[p + k] = 0; S[p + 'pose.base'] = '#' + n; for (const k in PLACE) S[p + PLACE[k]] = q[k]; } if (m.b && !S['duo.on']) app.set('duo.on', true); app.slot = i; ui.syncAll(); save(); };
+app.dropMark = i => { app.snap(); S.marks = S.marks.filter((_, j) => j !== i); app.slot = -1; if (!S.marks.length) for (const p of ['', 'b:']) if (S[p + 'loop.name'] === 'my dance') S[p + 'loop.name'] = 'still'; ui.syncAll(); save(); };
+app.scratch = () => { if (audio.playing) app.play(); app.snap(); S.marks = []; S.again = {}; app.slot = -1; for (const p of ['', 'b:']) { S[p + 'bones'] = {}; for (const k of LIMB) S[p + k] = 0; S[p + 'pose.base'] = 'neutral'; S[p + 'loop.name'] = 'still'; for (const k in PLACE) S[p + PLACE[k]] = 0; } if (S['duo.on']) { S['man.x'] = -3.4; S['b:man.x'] = 3.4; } ui.syncAll(); save(); toast('Clean start. Pose the body, then record the position.'); };
+app.makeDance = (seed = S['dance.seed']) => { if (!S.marks.length) return toast('Record at least one position first.'); app.snap(); if (seed !== S['dance.seed']) S.again = {}; S['dance.seed'] = seed; S['loop.name'] = S['b:loop.name'] = 'my dance'; if (S['move.when'] === 'never') S['move.when'] = 'music'; ui.syncAll(); save(); app.dance(); if (!audio.playing) app.play(); };
+
 // One frame at time t. Preview and export share this function.
 function frame(t, dt, clock) {
   const au = audio.features(t, dt, S, clock), run = app.running(), E = app.E = resolve({ ...S, 'dir.on': S['dir.on'] && run }, t, au); app.last = au;
   // The body holds its pose until something plays. It eases in and out of motion, never jumps.
   const want = S['move.when'] === 'never' ? 0 : run || S['move.when'] === 'always' ? 1 : 0, ed = app.editing(), ease = (v, to) => app.exporting ? to : v + clamp(to - v, -dt * 2.5, dt * 2.5); app.live = ed ? 0 : ease(app.live, want); app.roll = ease(app.roll ?? 0, run ? 1 : 0);
   if (app.live < 1) { const f = app.live * app.live * (3 - 2 * app.live); for (const p of ['', 'b:']) for (const k of ['loop.strength', 'move.breathe', 'move.struggle', 'move.tremble', 'move.push', 'move.sway', 'eye.blink', 'eye.dart']) E[p + k] *= f; } E['cam.moveAmount'] *= app.roll; if (E['cam.move'] === 'auto cut' && !run) E['cam.move'] = 'still';
-  if (app.working()) { Object.assign(E, app.work); E['mem.on'] = E['mem.on'] && app.seeMem; E['title.on'] = E['lyr.on'] = false; E['void.fog'] = 0; if (E['duo.on']) E['cam.distance'] *= 1.15; }
+  if (app.working()) { Object.assign(E, app.work); E['mem.on'] = E['mem.on'] && app.seeMem; E['title.on'] = E['lyr.on'] = false; E['void.fog'] = 0; if (E['duo.on']) E['cam.distance'] *= 1.15; if (app.mode === 'pose' || app.mode === 'dance') { const low = innerWidth < 760; E['cam.distance'] *= low ? 1.22 : 1.1; E['cam.y'] -= low ? 3 : 1.4; } } // leave room for the recorded positions
   const mt = ed ? 0 : clock; chairs.group.visible = E['chair.on'];
-  const body = (m, mo, X, on, still) => { m.group.visible = on; if (!on) return; m.look(X); mo.apply(m, { ...X, 'loop.name': still ? 'still' : X['loop.name'] }, X, dt, mt, au); };
+  const body = (m, mo, X, on, still) => { m.group.visible = on; if (!on) return; m.look(X); const w = m === man ? 1 : 2, D = !still && X['loop.name'] === 'my dance' && S['loop.strength'] > 0 && app.live > 0 ? danceAt(w, run && !audio.mic ? t : clock % audio.dur) : null; mo.apply(m, { ...X, 'loop.name': still ? 'still' : X['loop.name'] }, X, dt, mt, au, D, k => S[w === 2 ? 'b:' + k : k]); };
   body(man, motion, E, E['man.on'], ed && app.who === 1); if (man2) body(man2, motion2, second(E), E['duo.on'], ed && app.who === 2);
   const one = E['man.on'], two = man2 && E['duo.on'], X2 = two ? second(E) : null; // bodies push off each other, then the skin meets
   if (one) man.rig.fk(man.H); if (two) man2.rig.fk(man2.H); if (one && two && !ed && E['anat.touch']) apart(man, man2);
-  if (one) man.finish(E, ed && app.who === 1, two ? man2 : null); if (two) man2.finish(X2, ed && app.who === 2, one ? man : null); if (one) { man.near(two ? man2 : null); man.rig.upload(E, man.pal, man.rel); } if (two) { man2.near(one ? man : null); man2.rig.upload(X2, man2.pal, man2.rel); }
+  if (one) man.finish(E, ed && app.who === 1, two ? man2 : null); if (two) man2.finish(X2, ed && app.who === 2, one ? man : null); if (one && two && !ed && E['anat.touch']) for (let i = 0; i < 2; i++) for (const [a, b] of [[man, man2], [man2, man]]) { a.near(b); if (a.pal) a.rig.solve(a.H, a.pal, a.rel); } if (one) man.calm(dt, clock); if (two) man2.calm(dt, clock); if (one) { man.near(two ? man2 : null); man.rig.upload(E, man.pal, man.rel); } if (two) { man2.near(one ? man : null); man2.rig.upload(X2, man2.pal, man2.rel); }
   if (E['chair.on']) chairs.update(E, clock, au.phase, au.beatN); const d = lyrics.draw(E, t, au, stage.w, stage.h); stage.render(E, dt, clock, au, d.over, d.mem, ed && !app.force ? helpers : null);
 }
 let prev = 0;
@@ -108,7 +128,7 @@ function pullMove(e) {
   const A = jointAt(up), from = jointAt(pull.n).sub(A).normalize(), to = T.sub(A).normalize(); turnBone(up, Q().setFromUnitVectors(from, to)); S[ck('loop.name')] === 'still' || app.holdPose(); ui.joint(pull.n); save();
 }
 // Picking or changing a pose means: stay in it. The Motion mode can bring moves back.
-app.holdPose = () => { S[ck('loop.name')] = 'still'; ui?.sync('loop'); };
+app.holdPose = () => { if (S[ck('loop.name')] === 'my dance') return; S[ck('loop.name')] = 'still'; ui?.sync('loop'); };
 // Tap the body to choose which part to reshape
 const TAP = [['head', 'head', 'head'], ['neck', 'neck01', 'neck02'], ['chest', 'spine01', 'spine02'], ['belly', 'spine03', 'spine04'], ['hips', 'root', 'spine05'], ...['.L', '.R'].flatMap(s => [['shoulder', 'shoulder01', 'upperarm01'], ['upperarm', 'upperarm02', 'lowerarm01'], ['forearm', 'lowerarm02', 'wrist'], ['hand', 'finger3-1', 'finger3-1'], ['thigh', 'upperleg02', 'lowerleg01'], ['calf', 'lowerleg02', 'foot'], ['foot', 'foot', 'foot']].map(([p, a, b]) => [p + s, a + s, b + s]))];
 function tapPart(e) { const r = $('view').getBoundingClientRect(); let best = 70, hit = null; for (const [p, a, b] of TAP) { const A = app.man.byName[a], B = app.man.byName[b]; if (!A || !B) continue; jointAt(a).add(jointAt(b)).multiplyScalar(.5).project(stage.cam).toArray(v3); const d = Math.hypot((v3[0] + 1) / 2 * r.width + r.left - e.clientX, (1 - v3[1]) / 2 * r.height + r.top - e.clientY); if (d < best) { best = d; hit = p; } } if (hit) { ui.pickPart(hit); toast(`Shaping: ${ui.partLabel(hit)}`, 1600); } }

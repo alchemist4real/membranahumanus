@@ -25,7 +25,7 @@ export const nice = s => { const q = s.replace(/_/g, ' '); return q[0].toUpperCa
 const more = { t: 'more' }, quick = (label, v) => ({ t: 'quick', label, v });
 const FINGERS = ['thumb', 'index finger', 'middle finger', 'ring finger', 'little finger'], SIDES = [['L', 'Left'], ['R', 'Right']];
 export const MODES = [
-  { id: 'start', l: 'Start' }, { id: 'body', l: 'Body' }, { id: 'pose', l: 'Pose' }, { id: 'motion', l: 'Motion' }, { id: 'scene', l: 'Scene' }, { id: 'music', l: 'Music' }, { id: 'video', l: 'Video' },
+  { id: 'start', l: 'Start' }, { id: 'body', l: 'Body' }, { id: 'pose', l: 'Pose' }, { id: 'dance', l: 'Dance' }, { id: 'motion', l: 'Motion' }, { id: 'scene', l: 'Scene' }, { id: 'music', l: 'Music' }, { id: 'video', l: 'Video' },
 ];
 export const TABS = [
   { id: 'presets', m: 'start', l: 'Looks', items: [{ t: 'steps' }, h('Ready-made looks', 'Each one changes the whole scene. Your song, lyrics and poses stay.'), { t: 'presets' }] },
@@ -66,6 +66,15 @@ export const TABS = [
     { t: 'hands' }, r('hand.left', 'Left grip', 0, -.3, 1), r('hand.right', 'Right grip', 0, -.3, 1), r('hand.spread', 'Finger spread', 0, -.5, 1.5),
     more, h('One finger at a time', '0 is straight as posed, 1 is fully curled.'), ...SIDES.flatMap(([s, n]) => FINGERS.map((f, i) => r(`fing.${s}.${i + 1}`, `${n} ${f}`, 0, -.3, 1))),
   ] },
+
+  { id: 'dance', m: 'dance', l: 'Make', items: [
+    { t: 'dance' },
+    o('dance.style', 'Style', 'auto', { auto: 'Fits the song', flow: 'Flowing', sharp: 'Sharp', bounce: 'Bouncy', slow: 'Slow', wild: 'Wild' }),
+    o('dance.duo', 'Two characters', 'auto', { auto: 'Changes with the song', together: 'Together', mirror: 'Mirror each other', answer: 'Answer each other', opposites: 'Opposites', 'push and pull': 'Push and pull' }),
+    r('dance.energy', 'Energy', .5, 0, 1), r('dance.variety', 'Freedom from my positions', .45, 0, 1), b('dance.words', 'Match the lyrics', true),
+    more, o('dance.every', 'New move', 'auto', { auto: 'Fits the song', 1: 'Every beat', 2: 'Every 2 beats', 4: 'Every 4 beats' }), r('dance.groove', 'Bounce on the beat', .5, 0, 1), r('dance.hold', 'Hold each position', .35, 0, 1), r('dance.overlap', 'Hands follow the body', .5, 0, 1), r('dance.travel', 'Travel', .7, 0, 3),
+  ] },
+  { id: 'dancelist', m: 'dance', l: 'Choreography', items: [{ t: 'dancelist' }] },
 
   { id: 'loop', m: 'motion', l: 'Moves', items: [
     { ...o('move.when', 'Move', 'music', { music: 'Only while playing', always: 'All the time', never: 'Never, hold the pose' }), one: true }, { t: 'loop' },
@@ -167,7 +176,7 @@ export const SOURCES = ['sub', 'bass', 'lowmid', 'mid', 'highmid', 'treble', 'le
 export const defaults = () => {
   const s = {};
   for (const k in PARAMS) s[k] = PARAMS[k].d;
-  return { ...s, 'pose.base': 'push', 'loop.name': 'alternating push', 'lyr.font': 'Anybody Variable', 'lyr.fontUrl': '', bones: {}, 'b:pose.base': 'claw', 'b:loop.name': 'struggle', 'b:bones': {}, routes: structuredClone(DEFAULT_ROUTES), steps: [{ pose: 'push', beats: 2 }, { pose: 'claw', beats: 2 }], poses: {}, loops: {}, keys: [], fonts: [], 'dir.on': false, 'dir.len': 30 };
+  return { ...s, 'pose.base': 'push', 'loop.name': 'alternating push', 'lyr.font': 'Anybody Variable', 'lyr.fontUrl': '', bones: {}, 'b:pose.base': 'claw', 'b:loop.name': 'struggle', 'b:bones': {}, routes: structuredClone(DEFAULT_ROUTES), steps: [{ pose: 'push', beats: 2 }, { pose: 'claw', beats: 2 }], poses: {}, loops: {}, marks: [], scratch: {}, again: {}, 'dance.seed': 1, keys: [], fonts: [], 'dir.on': false, 'dir.len': 30 };
 };
 
 const chairs = { 'mem.on': false, 'man.on': false, 'chair.on': true, 'void.kind': 'plain', 'void.a': BLUE, 'chair.layout': 'tower', 'chair.count': 5, 'chair.spacing': 1.1, 'chair.outline': true, 'chair.yaw': 38, 'cam.y': 22, 'cam.pitch': 12, 'cam.distance': 90, 'cam.fov': 35, 'chair.hop': .5, 'post.vig': 0, 'post.bloom': 0, 'lyr.y': .5 };

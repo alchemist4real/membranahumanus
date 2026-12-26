@@ -57,6 +57,18 @@ body.bare #panel, body.bare #bar { display: none; }
 #views { position: absolute; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); right: 12px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 #views button { pointer-events: auto; min-height: 32px; padding: 4px 10px; font-size: 13px; }
 #views button.on { background: #fff; color: var(--ink); }
+#slots { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; justify-content: center; pointer-events: none; }
+#slots button { pointer-events: auto; }
+.five, .acts { display: flex; gap: 6px; }
+.slot { position: relative; width: 52px; height: 65px; padding: 0; overflow: hidden; background: rgb(10 10 10 / .55); color: #fff; border: 1.5px dashed #fff; font-size: 16px; }
+.slot:hover { background: var(--ink); }
+.slot:has(img) { border-style: solid; }
+.slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.slot span { position: absolute; left: 0; bottom: 0; padding: 0 5px; background: #fff; color: var(--ink); font-size: 12px; border-radius: 0 5px 0 0; }
+.slot[aria-pressed=true] { outline: 3px solid var(--orange); border-color: #fff; }
+.how { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.choreo { display: grid; gap: 12px; }
+.say { font-weight: 650; }
 .more { border-top: 1.5px solid rgb(255 255 255 / .35); margin-top: 6px; }
 .more > summary { padding: 12px 0; font-weight: 700; cursor: pointer; }
 .morein { display: grid; gap: 10px; padding-bottom: 6px; }
@@ -143,6 +155,6 @@ body.drop::after { content: "Drop the song"; position: fixed; inset: 0; display:
   body { grid-template: "stage" minmax(0, 1fr) "bar" auto "panel" 46dvh / minmax(0, 1fr); }
   #panel { border-left: 0; border-top: var(--line); padding-bottom: env(safe-area-inset-bottom); }
   #bar { padding: 6px 8px; gap: 5px; } #bar button { padding: 6px 8px; font-size: 13px; min-height: 40px; } #clock { min-width: 38px; font-size: 12px; } #play { min-width: 56px; }
-  .chk, .two { min-height: 44px; } #modes button { min-height: 44px; font-size: 13px; } #views { gap: 4px; flex-wrap: nowrap; left: 6px; right: 6px; } #views button { padding: 4px 6px; font-size: 12px; } #wave { min-width: 24px; } #q, .in input, .in select, .in textarea { font-size: 16px; }
+  .chk, .two { min-height: 44px; } #modes button { min-height: 44px; font-size: 13px; } #modes button { padding: 4px 1px; font-size: 12.5px; } #slots { bottom: 6px; left: 6px; right: 6px; gap: 5px; } .slot { width: 40px; height: 50px; } #slots .acts button { padding: 4px 8px; font-size: 12.5px; } #views { gap: 4px; flex-wrap: nowrap; left: 6px; right: 6px; } #views button { padding: 4px 6px; font-size: 12px; } #wave { min-width: 24px; } #q, .in input, .in select, .in textarea { font-size: 16px; }
 }
 @media (max-height: 480px) and (min-width: 561px) { body { --side: 340px; grid-template: "stage panel" minmax(0, 1fr) "bar panel" auto / minmax(0, 1fr) var(--side); } }
